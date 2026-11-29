@@ -19,6 +19,15 @@ Von Hand (per SSH, als root):
 Installiert wird nach `/zynthian/zynthian-my-data/bard-hero`, die vorige Version bleibt als `bard-hero.vorher`.
 Spielstände, Einstellungen und vorbereitete Lieder liegen getrennt in `/zynthian/zynthian-my-data/bardhero`.
 
+## Auftritts-Modus und Dauertest (gemeinsam mit den anderen Zynthian-Programmen)
+
+- **Auftritts-Modus** (eingeschaltet im Mischpult unter ⇄ Apps): Bard Hero sucht dann nicht nach Updates und
+  installiert keine. Im Titelmenü steht „Auftritts-Modus ist an – ausschalten“ – ein Tipp schaltet ihn für alle
+  Programme wieder aus.
+- **Dauertest** (Mischpult → Einstellungen → System): Das Gerät probt allein und drückt auch in Bard Hero wahllos
+  Tasten. Solange er läuft, öffnen sich System-Menü, Einstellungen und Updates nicht; Rekorde und Einstellungen
+  werden danach zurückgespielt. **BACK lange halten** beendet den Test.
+
 ## Updates
 
 Bard Hero sucht beim Start und alle 6 Stunden selbst nach Updates (Einstellungen → Updates → „Automatisch

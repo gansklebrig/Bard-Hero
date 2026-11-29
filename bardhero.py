@@ -41,6 +41,23 @@ DATEN = os.environ.get("BH_DATEN", "/zynthian/zynthian-my-data/bardhero")
 EINST_DATEI = os.path.join(DATEN, "einstellungen.json")
 REKORD_DATEI = os.path.join(DATEN, "rekorde.json")
 BEFEHL = "/usr/local/bin/bard-hero"
+# Gemeinsame Marken aller Zynthian-Programme (legt ZynSimple an):
+# Dauertest – das Gerät probt allein und drückt wahllos Tasten; die Marke wird alle 10 s erneuert und zählt 90 s.
+DAUERTEST_MARKE = os.environ.get("ZS_DT_MARKE", "/run/zynsimple-dauertest.laeuft")
+DAUERTEST_STOPP = os.environ.get("ZS_DT_STOPP", "/run/zynsimple-dauertest.stopp")
+# Auftritts-Modus – solange die Datei da ist: keine Update-Suche, keine Updates.
+AUFTRITT_DATEI = os.environ.get("ZS_AUFTRITT", "/zynthian/zynthian-my-data/auftritt-modus")
+
+
+def dauertest_laeuft():
+    try:
+        return time.time() - os.path.getmtime(DAUERTEST_MARKE) < 90
+    except OSError:
+        return False
+
+
+def auftritt_an():
+    return os.path.exists(AUFTRITT_DATEI)
 def _version():
     try:
         with open(os.path.join(HIER, "VERSION"), encoding="utf-8") as f:
@@ -447,6 +464,8 @@ class Titel(Szene):
         hinweis = self.app.update_hinweis()
         if hinweis:
             eintraege.insert(5, ("update", hinweis, None))
+        if auftritt_an():                       # steht in jedem Programm: so lässt er sich überall wieder ausschalten
+            eintraege.insert(len(eintraege) - 1, ("auftritt", "Auftritts-Modus ist an – ausschalten", None))
         self.m = Menue(eintraege, min(getattr(self.app, "titel_wahl", 0), len(eintraege) - 1))
         self.app.ton.cmd(cmd="vorschau_aus")
         self.app.eingaben.leds_alle((40, 14, 0))
@@ -477,6 +496,13 @@ class Titel(Szene):
             self.app.wechsel(Updates(self.app, self))
         elif k == "raus":
             self.app.wechsel(System(self.app, self))
+        elif k == "auftritt":
+            try:
+                os.remove(AUFTRITT_DATEI)
+            except OSError:
+                pass
+            self.app.titel_wahl = 0
+            self.betreten()
 
     def zeichnen(self, s):
         W, H = s.get_size()
@@ -2156,7 +2182,7 @@ class App:
     def _update_suche(self):
         time.sleep(20)                       # erst wenn WLAN und Spiel sicher laufen
         while self.laeuft:
-            if self.e.get("update_check", True):
+            if self.e.get("update_check", True) and not auftritt_an():
                 info = akt.pruefen()
                 self.update_info = info
                 try:
@@ -2170,6 +2196,8 @@ class App:
 
     def update_hinweis(self):
         """Text für den Eintrag im Titelmenü (oder None)."""
+        if auftritt_an():
+            return None
         b = self.update_bestand
         if self.updater.stand["aktiv"]:
             return "⬆ Update läuft …"
@@ -2288,12 +2316,19 @@ class App:
         return sp.punkte > bester and sp.punkte > 0
 
     def wechsel(self, szene, neu=True):
+        # Dauertest: es wird wahllos gedrückt – nichts öffnen, was das Programm verlässt oder Einstellungen ändert.
+        # Auftritts-Modus: keine Updates.
+        if (dauertest_laeuft() and isinstance(szene, (System, Updates, Einstellungen))) \
+                or (auftritt_an() and isinstance(szene, Updates)):
+            return
         self.szene = szene
         if neu or not getattr(szene, "_betreten", False):
             szene.betreten()
             szene._betreten = True
 
     def beenden(self, ziel):
+        if dauertest_laeuft():                  # der Dauertest beendet das Programm selbst (über den Dienst)
+            return
         self.ziel = ziel
         self.laeuft = False
 
@@ -2336,6 +2371,12 @@ class App:
                 self.szene.tipp(pos)
         for ev in self.eingaben.holen():
             if ev[0] == "taste" and ev[2] == "BACK_LANG":
+                if dauertest_laeuft():          # BACK lange halten beendet den Dauertest
+                    try:
+                        open(DAUERTEST_STOPP, "w").close()
+                    except OSError:
+                        pass
+                    continue
                 if not isinstance(self.szene, System):
                     if isinstance(self.szene, Spiel):
                         self.szene.pausieren()

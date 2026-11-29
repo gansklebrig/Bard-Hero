@@ -24,6 +24,8 @@ jobs:
         run: python3 tests/lieder_pruefen.py
       - name: Spiel durchspielen (ohne Bildschirm)
         run: python3 tests/spiel_test.py /tmp/bh-fotos
+      - name: Auftritts-Modus und Dauertest
+        run: python3 tests/modus_test.py
       - name: Installation testen
         run: |
           BH_KEIN_DIENST=1 BH_DIR=/tmp/bh-install bash install.sh
