@@ -6,11 +6,13 @@ Bard Hero – Zynthian-Tasten, Drehregler und Tasten-LEDs.
 Läuft neben dem Spiel (mit dem Python der Zynthian-Oberfläche, das libzyncore und die LEDs kennt).
   Tasten/Regler  → „T NAME 1|0 zeit“ / „D nr schritte“ an /tmp/bardhero-spiel.sock
   LEDs           ← „L NAME r g b“ / „A r g b“ an /tmp/bardhero-tasten.sock
+BACK 10 s halten → Notausgang ins Mischpult (auch wenn die App hängt)
 BACK 3 s halten  → „T BACK_LANG 1“ (Spiel zeigt das System-Menü)
 """
 import ctypes
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -74,6 +76,25 @@ class Leds:
             pass
 
 
+NOTAUSGANG_S = 10.0                  # BACK so lange am Stück halten = zurück ins Mischpult, auch wenn die App hängt
+
+
+def notausgang():
+    """BACK 10 s: losgelöst ins Mischpult wechseln – dieser Helfer wird dabei mit der App beendet.
+    zynsimple-notfall (aus ZynSimple) merkt sich außerdem das Mischpult als zuletzt offen."""
+    befehl = "/usr/local/bin/zynsimple-notfall"
+    cmd = [befehl, "bardhero"] if os.path.exists(befehl) else ["/bin/sh", "-c", "systemctl stop bard-hero; systemctl start zynthian"]
+    log("Notausgang: BACK 10 s → Mischpult")
+    try:
+        subprocess.Popen(["systemd-run", "--no-block", "--collect", "--quiet", "--unit=zynsimple-notfall-" + str(os.getpid())] + cmd,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        try:
+            subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+
 def main():
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 
@@ -114,6 +135,7 @@ def main():
     log("bereit:", letzter + 1, "Schalter,", npots, "Drehregler")
     seit = {}
     lang_gemeldet = set()
+    notaus = set()
     n = 0
     while True:
         jetzt = time.monotonic()
@@ -128,11 +150,15 @@ def main():
             elif d > 0:
                 seit.pop(idx, None)
                 lang_gemeldet.discard(idx)
+                notaus.discard(idx)
                 senden(f"T {name} 0 {jetzt:.6f}")
             t0 = seit.get(idx)
             if name == "BACK" and t0 is not None and idx not in lang_gemeldet and jetzt - t0 > 3.0:
                 lang_gemeldet.add(idx)
                 senden("T BACK_LANG 1")
+            if name == "BACK" and t0 is not None and idx not in notaus and jetzt - t0 > NOTAUSGANG_S:
+                notaus.add(idx)
+                notausgang()
         for i in range(npots):
             d = lib.get_value_zynpot(i)
             if d:

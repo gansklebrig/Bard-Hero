@@ -101,6 +101,6 @@ eines Liedes, die Band spielt den Rest. Greifst du daneben, verstummt die Melodi
 ## Bedienung
 
 - **Menüs mit der Keytar:** C ▲ · D ▼ · E ◀ · F ▶ · G ✓ · A zurück. Am Zynthian: Pfeile, SEL, BACK.
-- **Drehregler 1** = Lautstärke, überall. **BACK 3 s** = Bard Hero verlassen (zum Mischpult, Aus, Neustart).
+- **Drehregler 1** = Lautstärke, überall. **BACK 3 s** = Bard Hero verlassen (zum Mischpult, Aus, Neustart). **BACK 10 s am Stück** = Notausgang direkt ins Mischpult, auch wenn das Spiel hängt.
 - Hilfe bei Problemen: `bard-hero pruefen` (per SSH) zeigt Pakete, Dienste, Lieder, Bildschirme und MIDI.
   Ein Absturz landet in `/zynthian/zynthian-my-data/bardhero/absturz.log`.
