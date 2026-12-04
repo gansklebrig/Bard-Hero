@@ -4,6 +4,29 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.6: WLAN in den Einstellungen
+
+Bard Hero kann jetzt selbst mit dem WLAN verbinden – jederzeit, auch im Auftritts-Modus und ohne Bard Hero zu
+beenden. Der Ton läuft dabei weiter, die Oberfläche wartet nie (alles läuft im Hintergrund).
+
+- **Einstellungen → „📶 WLAN“**: Die Zeile zeigt das Netz und die IP-Adresse. SEL (oder antippen) öffnet die
+  WLAN-Liste: oben „Verbunden mit …“ und die IP-Adresse groß, darunter „↻ Suchen“ und die Netze in der Nähe
+  (verbundenes und gespeicherte zuerst, dann nach Signal; Schloss = Passwort nötig).
+- **Verbinden:** gespeicherte und offene Netze verbinden sofort. Für ein neues Netz mit Passwort poppt eine
+  **Bildschirm-Tastatur (QWERTZ)** auf – fingergroß zum Antippen: Buchstaben, ⇧ (einmal = ein Großbuchstabe,
+  zweimal schnell = feststellen), **123** und **#+=** für Zahlen und Sonderzeichen, ⌫, Leertaste, Auge (Passwort
+  zeigen/verbergen; auch Tipp aufs Passwort-Feld) und „✓ Verbinden“ (grün, sobald es 8 Zeichen sind).
+- **Ohne Touch (Zusatz):** ▲▼◀▶ oder die Drehregler wählen eine Taste – der erste freie Regler (meist Regler 2)
+  geht die Tasten der Reihe nach durch, der nächste (meist Regler 3) die Reihen –, SEL oder Regler drücken tippt
+  sie. Der Lautstärke-Regler bleibt immer Lautstärke. BACK = zurück zur Liste, nochmal BACK = Einstellungen.
+- **Sicher:** Klappt ein Netz nicht (falsches Passwort, Netz weg, keine Antwort nach 40 s), geht der Zynthian
+  von selbst zurück ins vorige Netz; das Ergebnis steht oben in der Liste („Passwort falsch – zurück bei …“, bei
+  falschem Passwort: ✓ = neues Passwort). Ein neu verbundenes Netz verbindet sich künftig von selbst mit
+  höchster Priorität. Das gerade genutzte Netz wird nie gelöscht, Passwörter erscheinen nie im Protokoll.
+- **Tastenlicht:** In Einstellungen, WLAN-Liste und Tastatur leuchten genau die Tasten, die dort etwas tun
+  (Pfeile gold, SEL grün, BACK rot, ⌫ orange; während verbunden wird nur BACK).
+- Im Dauertest öffnet sich das WLAN nicht.
+
 ## Installieren
 
 Am einfachsten aus dem ZynSimple-Mischpult: ⋯ → „🎸 Bard Hero“. Beim ersten Mal lädt ZynSimple Bard Hero von

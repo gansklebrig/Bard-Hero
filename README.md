@@ -8,5 +8,7 @@ Rhythmusspiel für den Zynthian: Spiel die Melodie – die Band spielt den Rest.
   Anschlag-Leiste), BeatStep, Zynthian-Tasten, Tastatur, Gamepad
 - Mikrofon für Kommentatoren, Beamer per HDMI, Lautstärke am Drehregler
 - Updates mit Aufräumen und Fortsetzen abgebrochener Installationen
+- 📶 WLAN in den Einstellungen: Netz und IP sehen, Netze suchen, verbinden (Passwort per Bildschirm-Tastatur) –
+  jederzeit, auch im Auftritt, ohne Bard Hero zu beenden
 
 Anleitung: [ANLEITUNG.md](ANLEITUNG.md) · Start aus dem ZynSimple-Mischpult (⋯ → 🎸 Bard Hero)

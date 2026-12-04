@@ -35,6 +35,8 @@ import aktualisieren as akt  # noqa: E402
 import chart  # noqa: E402
 import eingabe  # noqa: E402
 import grafik as g  # noqa: E402
+import licht  # noqa: E402
+import netzwahl  # noqa: E402
 from ton import ZUSTAND, ZUSTAND_DATEI, STEUER  # noqa: E402
 
 DATEN = os.environ.get("BH_DATEN", "/zynthian/zynthian-my-data/bardhero")
@@ -303,6 +305,10 @@ class Menue:
             an = i == self.wahl
             g.rrect(s, (52, 36, 18) if an else (24, 18, 14), r, int(zh * 0.25))
             g.rrect(s, g.GOLD if an else (60, 46, 34), r, int(zh * 0.25), 3 if an else 1)
+            if t.startswith("📶 "):                   # WLAN-Zeichen selbst malen
+                gr0 = groesse or int(min(zh * 0.42, h * 0.07))
+                netzwahl.wlan_symbol(s, (r.x + gr0 * 1.3, r.centery), gr0 * 0.9, 100, g.GOLD2 if an else g.GOLD)
+                t = "      " + t[2:]
             if v is None:
                 g.text_zeigen(s, t, gr, r.center, g.GOLD2 if an else g.CHAMP)
             else:
@@ -1406,6 +1412,8 @@ class Pegel(Szene):
 class Einstellungen(Szene):
     def __init__(self, app, wahl=0):
         super().__init__(app)
+        self.netz_merker = {"schau": time.monotonic()}
+        netzwahl.verwalter(app).auffrischen()        # leicht und im Hintergrund – der Wert stimmt gleich danach
         self.bauen(wahl)
 
     def bauen(self, wahl=0):
@@ -1424,6 +1432,7 @@ class Einstellungen(Szene):
                                  "beide": "Display + Beamer"}[e["ausgabe"]]),
             ("midi_kanal", "MIDI-Kanal (Eingang)", "alle" if not e["midi_kanal"] else f"nur Kanal {e['midi_kanal']}"),
             ("midi_test", "MIDI prüfen …", None),
+            ("wlan", "📶 WLAN", netzwahl.kurz_text(self.app)),
             ("updates", "Updates …", f"Version {VERSION}"),
             ("laut_regler", "Lautstärke-Drehregler", "keiner" if e.get("laut_regler", 0) < 0
              else f"Regler {e.get('laut_regler', 0) + 1}"),
@@ -1445,6 +1454,11 @@ class Einstellungen(Szene):
     def aendern(self, d, ok=False):
         e = self.app.e
         k = self.m.key
+        if k == "wlan":                                # WLAN geht jederzeit, auch im Auftritt; der Ton läuft weiter
+            if ok:
+                self.app.sfx("ok")
+                self.app.wechsel(netzwahl.WlanListe(self.app, self))
+            return
         if k == "grafik":
             e["grafik"] = (e["grafik"] + d) % 3
             self.app.bild_neu()
@@ -1485,6 +1499,22 @@ class Einstellungen(Szene):
     def fertig(self):
         self.app.speichern()
         self.app.wechsel(Titel(self.app))
+
+    def update(self, dt):
+        if netzwahl.nebenbei(self.app, self.netz_merker):
+            self.bauen(self.m.wahl)
+
+    def karte(self):
+        """Tastenlicht der Einstellungen (licht.karte)."""
+        k = self.m.key
+        oeffnen = k in ("kalib", "anlernen1", "anlernen2", "midi_test", "updates", "wlan", "fertig")
+        tasten = {"UP": ("Auswahl ▲", licht.GOLD), "DOWN": ("Auswahl ▼", licht.GOLD),
+                  "LEFT": ("ändern ◀", licht.MATT if oeffnen else licht.GOLD),
+                  "RIGHT": ("ändern ▶", licht.MATT if oeffnen else licht.GOLD),
+                  "SEL": ("öffnen" if oeffnen else "ändern", licht.GRUEN),
+                  "PLAY": ("wie SEL", licht.matt(licht.GRUEN)),
+                  "BACK": ("fertig", licht.ROT), "STOP": ("fertig", licht.matt(licht.ROT))}
+        return tasten, licht.regler_namen(self.app, {i: "Auswahl" for i in licht.freie_regler(self.app)})
 
     def zeichnen(self, s):
         W, H = s.get_size()
@@ -2049,6 +2079,7 @@ class App:
         if self.e.get("update_check", True) and not os.environ.get("BH_KEIN_UPDATE"):
             __import__("threading").Thread(target=self._update_suche, daemon=True).start()
         self.tasten_proc = self._tasten_starten()
+        self.licht = licht.Licht(self.eingaben)       # Tastenlicht aus licht.karte() – für Szenen mit Karte
         self.nr = 0
         self.dt = 0.016
         self.szene = None
@@ -2318,13 +2349,18 @@ class App:
     def wechsel(self, szene, neu=True):
         # Dauertest: es wird wahllos gedrückt – nichts öffnen, was das Programm verlässt oder Einstellungen ändert.
         # Auftritts-Modus: keine Updates.
-        if (dauertest_laeuft() and isinstance(szene, (System, Updates, Einstellungen))) \
+        if (dauertest_laeuft() and isinstance(szene, (System, Updates, Einstellungen, netzwahl.WlanListe,
+                                                       netzwahl.Zeichenwahl))) \
                 or (auftritt_an() and isinstance(szene, Updates)):
             return
         self.szene = szene
         if neu or not getattr(szene, "_betreten", False):
             szene.betreten()
             szene._betreten = True
+
+    def dauertest_sperrt(self):
+        """Im Dauertest kein WLAN wechseln (Netz-Einstellungen sind tabu)."""
+        return dauertest_laeuft()
 
     def beenden(self, ziel):
         if dauertest_laeuft():                  # der Dauertest beendet das Programm selbst (über den Dienst)
@@ -2391,6 +2427,7 @@ class App:
             nav = eingabe.navigation(ev)
             self.szene.ereignis(ev, nav)
         self.szene.update(self.dt)
+        self.licht.schritt(self)
         s = self.bildschirm
         self.szene.zeichnen(s)
         self.laut_zeigen(s)
