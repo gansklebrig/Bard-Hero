@@ -10,5 +10,7 @@ Rhythmusspiel für den Zynthian: Spiel die Melodie – die Band spielt den Rest.
 - Updates mit Aufräumen und Fortsetzen abgebrochener Installationen
 - 📶 WLAN in den Einstellungen: Netz und IP sehen, Netze suchen, verbinden (Passwort per Bildschirm-Tastatur) –
   jederzeit, auch im Auftritt, ohne Bard Hero zu beenden
+- 🎧 Bluetooth in den Einstellungen: Musik zusätzlich an einen Bluetooth-Lautsprecher oder die Anlage
+  (braucht ZynSimple 10.0; zum Spielen bleibt der Kabelausgang – Bluetooth hinkt ~0,2 s)
 
 Anleitung: [ANLEITUNG.md](ANLEITUNG.md) · Start aus dem ZynSimple-Mischpult (⋯ → 🎸 Bard Hero)

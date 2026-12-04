@@ -1,7 +1,7 @@
 name: Test
 
 # Bei jedem Hochladen: Code prüfen, alle Lieder musikalisch prüfen, das Spiel ohne Bildschirm durchspielen
-# (Solo, Duell, 3+3-Controller, Anschlag-Gitarre, MIDI prüfen, Updates, WLAN). Erst wenn das grün ist, wird die Version
+# (Solo, Duell, 3+3-Controller, Anschlag-Gitarre, MIDI prüfen, Updates, WLAN, Bluetooth). Erst wenn das grün ist, wird die Version
 # auf „stabil“ gestellt – das holt der Updater im Kanal „Stabil“.
 on:
   push:
@@ -28,6 +28,8 @@ jobs:
         run: python3 tests/modus_test.py
       - name: WLAN (nmcli-Attrappe – Liste, Verbinden, falsches Passwort, Zeitüberschreitung, Oberfläche wartet nie)
         run: python3 tests/netz_test.py /tmp/bh-fotos
+      - name: Bluetooth (bluetooth.py-Attrappe – Suchen, Verbinden, Trennen, Vergessen, Zeitgrenze, Oberfläche wartet nie)
+        run: python3 tests/bluetooth_test.py /tmp/bh-fotos
       - name: Installation testen
         run: |
           BH_KEIN_DIENST=1 BH_DIR=/tmp/bh-install bash install.sh

@@ -37,6 +37,7 @@ import eingabe  # noqa: E402
 import grafik as g  # noqa: E402
 import licht  # noqa: E402
 import netzwahl  # noqa: E402
+import bluetoothwahl  # noqa: E402
 from ton import ZUSTAND, ZUSTAND_DATEI, STEUER  # noqa: E402
 
 DATEN = os.environ.get("BH_DATEN", "/zynthian/zynthian-my-data/bardhero")
@@ -308,6 +309,10 @@ class Menue:
             if t.startswith("📶 "):                   # WLAN-Zeichen selbst malen
                 gr0 = groesse or int(min(zh * 0.42, h * 0.07))
                 netzwahl.wlan_symbol(s, (r.x + gr0 * 1.3, r.centery), gr0 * 0.9, 100, g.GOLD2 if an else g.GOLD)
+                t = "      " + t[2:]
+            elif t.startswith("🎧 "):                 # Kopfhörer-Zeichen selbst malen
+                gr0 = groesse or int(min(zh * 0.42, h * 0.07))
+                bluetoothwahl.kopfhoerer(s, (r.x + gr0 * 1.3, r.centery - gr0 * 0.15), gr0 * 0.9, g.GOLD2 if an else g.GOLD)
                 t = "      " + t[2:]
             if v is None:
                 g.text_zeigen(s, t, gr, r.center, g.GOLD2 if an else g.CHAMP)
@@ -1414,6 +1419,9 @@ class Einstellungen(Szene):
         super().__init__(app)
         self.netz_merker = {"schau": time.monotonic()}
         netzwahl.verwalter(app).auffrischen()        # leicht und im Hintergrund – der Wert stimmt gleich danach
+        self.bt_nr = None
+        if bluetoothwahl.da() and not dauertest_laeuft():
+            bluetoothwahl.verwalter(app).auffrischen()   # ebenso: ein Blick, kein Dauer-Abfragen
         self.bauen(wahl)
 
     def bauen(self, wahl=0):
@@ -1433,6 +1441,7 @@ class Einstellungen(Szene):
             ("midi_kanal", "MIDI-Kanal (Eingang)", "alle" if not e["midi_kanal"] else f"nur Kanal {e['midi_kanal']}"),
             ("midi_test", "MIDI prüfen …", None),
             ("wlan", "📶 WLAN", netzwahl.kurz_text(self.app)),
+            ("bluetooth", "🎧 Bluetooth", bluetoothwahl.kurz_text(self.app)),
             ("updates", "Updates …", f"Version {VERSION}"),
             ("laut_regler", "Lautstärke-Drehregler", "keiner" if e.get("laut_regler", 0) < 0
              else f"Regler {e.get('laut_regler', 0) + 1}"),
@@ -1458,6 +1467,11 @@ class Einstellungen(Szene):
             if ok:
                 self.app.sfx("ok")
                 self.app.wechsel(netzwahl.WlanListe(self.app, self))
+            return
+        if k == "bluetooth":                           # Musik zusätzlich an Bluetooth; fehlt ZynSimple 10.0: nichts tun
+            if ok and bluetoothwahl.da():
+                self.app.sfx("ok")
+                self.app.wechsel(bluetoothwahl.BluetoothListe(self.app, self))
             return
         if k == "grafik":
             e["grafik"] = (e["grafik"] + d) % 3
@@ -1501,19 +1515,28 @@ class Einstellungen(Szene):
         self.app.wechsel(Titel(self.app))
 
     def update(self, dt):
-        if netzwahl.nebenbei(self.app, self.netz_merker):
+        neu = netzwahl.nebenbei(self.app, self.netz_merker)
+        bt = getattr(self.app, "bluetooth", None)
+        if bt is not None and bt.nr != self.bt_nr:
+            self.bt_nr = bt.nr
+            neu = True
+        if neu:
             self.bauen(self.m.wahl)
 
     def karte(self):
         """Tastenlicht der Einstellungen (licht.karte)."""
         k = self.m.key
-        oeffnen = k in ("kalib", "anlernen1", "anlernen2", "midi_test", "updates", "wlan", "fertig")
+        oeffnen = k in ("kalib", "anlernen1", "anlernen2", "midi_test", "updates", "wlan", "bluetooth", "fertig")
+        bt_fehlt = k == "bluetooth" and not bluetoothwahl.da()
         tasten = {"UP": ("Auswahl ▲", licht.GOLD), "DOWN": ("Auswahl ▼", licht.GOLD),
                   "LEFT": ("ändern ◀", licht.MATT if oeffnen else licht.GOLD),
                   "RIGHT": ("ändern ▶", licht.MATT if oeffnen else licht.GOLD),
                   "SEL": ("öffnen" if oeffnen else "ändern", licht.GRUEN),
                   "PLAY": ("wie SEL", licht.matt(licht.GRUEN)),
                   "BACK": ("fertig", licht.ROT), "STOP": ("fertig", licht.matt(licht.ROT))}
+        if bt_fehlt:                                   # braucht ZynSimple 10.0 – SEL tut hier nichts
+            tasten["SEL"] = ("–", licht.MATT)
+            tasten["PLAY"] = ("–", licht.MATT)
         return tasten, licht.regler_namen(self.app, {i: "Auswahl" for i in licht.freie_regler(self.app)})
 
     def zeichnen(self, s):
@@ -2350,7 +2373,7 @@ class App:
         # Dauertest: es wird wahllos gedrückt – nichts öffnen, was das Programm verlässt oder Einstellungen ändert.
         # Auftritts-Modus: keine Updates.
         if (dauertest_laeuft() and isinstance(szene, (System, Updates, Einstellungen, netzwahl.WlanListe,
-                                                       netzwahl.Zeichenwahl))) \
+                                                       netzwahl.Zeichenwahl, bluetoothwahl.BluetoothListe))) \
                 or (auftritt_an() and isinstance(szene, Updates)):
             return
         self.szene = szene
@@ -2359,8 +2382,12 @@ class App:
             szene._betreten = True
 
     def dauertest_sperrt(self):
-        """Im Dauertest kein WLAN wechseln (Netz-Einstellungen sind tabu)."""
+        """Im Dauertest kein WLAN und kein Bluetooth wechseln (Netz- und Ton-Einstellungen sind tabu)."""
         return dauertest_laeuft()
+
+    def auftritt_an(self):
+        """Auftritts-Modus: z. B. kein „Bluetooth-Ton einrichten“ (lädt Pakete)."""
+        return auftritt_an()
 
     def beenden(self, ziel):
         if dauertest_laeuft():                  # der Dauertest beendet das Programm selbst (über den Dienst)

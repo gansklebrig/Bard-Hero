@@ -4,6 +4,30 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.8: Bluetooth in den Einstellungen
+
+Die Musik geht auf Wunsch **zusätzlich** an einen Bluetooth-Lautsprecher, Kopfhörer oder die Anlage – der
+Kabelausgang bleibt. Die Arbeit macht ZynSimple (ab Version 10.0); fehlt es, steht in der Zeile
+„braucht ZynSimple 10.0“ und sie tut nichts.
+
+- **Einstellungen → „🎧 Bluetooth“** (direkt unter „📶 WLAN“): die Zeile zeigt „aus“, „an · <Gerät>“ oder
+  „noch nicht eingerichtet“. SEL (oder antippen) öffnet die Bluetooth-Liste.
+- **Oben** der Stand („Musik auch über …“) und deutlich in Gelb: **„Zum Spielen Kabelausgang – Bluetooth verschiebt
+  den Takt“**. Bluetooth hinkt etwa 0,2 s hinterher – zum Zuhören und für die Anlage gut, zum Spielen nach Gehör
+  nicht: dann die Kopfhörer/Boxen am Kabelausgang nehmen.
+- **Darunter:** „🔍 Geräte suchen“ (8 s), „▶ Musik auch über Bluetooth“ bzw. „■ Trennen“, „⚙ Bluetooth-Ton
+  einrichten“ (nur solange es noch nicht eingerichtet ist; einmalig, braucht Internet; nicht im Auftritts-Modus),
+  dann die Geräte – Lautsprecher und Kopfhörer zuerst. **Gerät antippen = verbinden** (Lautsprecher vorher in den
+  Kopplungs-Modus bringen, meist Bluetooth-Taste lange drücken). **Vergessen:** auf „✕ vergessen“ tippen oder ◀,
+  dann **nochmal tippen** (innerhalb von 4 s) – kein Rückfrage-Fenster.
+- **Nie warten:** alles läuft im Hintergrund mit Zeitgrenze; oben steht „sucht …“ / „verbindet mit … “ und danach
+  das Ergebnis (grün) oder der Grund (rot). Wird gerade gesucht, wird ein Antippen vorgemerkt und gleich danach
+  erledigt. Der Ton läuft die ganze Zeit weiter.
+- **Tastenlicht:** ▲▼ gold, SEL grün („verbinden“/„antippen“, auf „■ Trennen“ rot), ◀ matt orange auf gekoppelten
+  Geräten („vergessen“, nach dem ersten Druck hell „nochmal = vergessen“), BACK rot. BACK = zurück in die
+  Einstellungen, auf die Bluetooth-Zeile.
+- Im Dauertest öffnet sich Bluetooth nicht.
+
 ## Neu in Version 1.7: LAN-Anzeige
 
 - In der WLAN-Liste steht oben rechts „LAN: verbunden · IP … · Mbit/s“ oder „LAN: kein Kabel“ – ändert sich von selbst,
