@@ -21,7 +21,10 @@ os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", BH_TON="sdl"
                   BH_DATEN=TMP + "/daten", BH_SPIEL_SOCK=TMP + "/spiel.sock", BH_TON_SOCK=TMP + "/ton.sock", BH_TON_SHM=TMP + "/ton.shm",
                   BH_TASTEN_SOCK=TMP + "/tasten.sock",
                   BH_NMCLI=os.path.join(HIER, "nmcli_attrappe.py"), NMCLI_ZUSTAND=ZUSTAND, BH_NETZ_ZEIT="2",
-                  BH_NETZ_PUFFER="1.5", ZS_AUFTRITT=TMP + "/auftritt", ZS_DT_MARKE=TMP + "/dt.laeuft", ZS_DT_STOPP=TMP + "/dt.stopp")
+                  BH_NETZ_PUFFER="1.5", BH_SYS_NET=TMP + "/net", ZS_AUFTRITT=TMP + "/auftritt", ZS_DT_MARKE=TMP + "/dt.laeuft", ZS_DT_STOPP=TMP + "/dt.stopp")
+
+os.makedirs(TMP + "/net/eth0")                                   # LAN-Anschluss nachgebaut: zuerst ohne Kabel
+open(TMP + "/net/eth0/carrier", "w").write("0\n")
 
 PW_HEIM, PW_NEU = "heimgeheim1", "Tanz!Gans#2026"
 GRUND = {"geraete": [{"dev": "wlan0", "typ": "wifi", "ip": "192.168.178.42"}, {"dev": "eth0", "typ": "ethernet", "ip": "10.0.0.5"}],
@@ -229,6 +232,18 @@ pruef(kenn.index("suchen") < kenn.index("netz:Heimnetz") < kenn.index("netz:Büh
       "Aufbau: ↻ Suchen, dann verbunden, gespeichert, nach Signal")
 runde()
 foto("wlan-liste")
+pruef(getattr(app.szene, "lan_text", "") == "LAN: kein Kabel", f"oben: LAN ohne Kabel ({getattr(app.szene, 'lan_text', '')})")
+for _n, _w in (("carrier", "1"), ("speed", "1000"), ("ip4", "10.0.0.5")):           # Kabel einstecken
+    open(TMP + "/net/eth0/" + _n, "w").write(_w + "\n")
+netzwahl._lan["zeit"] = -9.0
+runde()
+pruef(app.szene.lan_text == "LAN: verbunden · IP 10.0.0.5 · 1000 Mbit/s", f"Kabel gesteckt: Zeile von selbst ({app.szene.lan_text})")
+pruef(netzwahl.kurz_text(app).startswith("LAN 10.0.0.5 · Heimnetz"), f"Menü-Wert mit LAN ({netzwahl.kurz_text(app)})")
+foto("wlan-liste-lan")
+open(TMP + "/net/eth0/carrier", "w").write("0\n")
+netzwahl._lan["zeit"] = -9.0
+runde()
+pruef(app.szene.lan_text == "LAN: kein Kabel" and "LAN" not in netzwahl.kurz_text(app), "Kabel gezogen: kein Kabel")
 
 # geschütztes neues Netz → Bildschirm-Tastatur
 liste = app.szene

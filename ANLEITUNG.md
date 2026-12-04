@@ -4,6 +4,12 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.7: LAN-Anzeige
+
+- In der WLAN-Liste steht oben rechts „LAN: verbunden · IP … · Mbit/s“ oder „LAN: kein Kabel“ – ändert sich von selbst,
+  sobald ein Netzwerkkabel steckt oder gezogen wird. Die Zeile „📶 WLAN“ in den Einstellungen zeigt dann vorn „LAN <IP>“.
+  Eingerichtet wird das LAN von ZynSimple (verbindet von selbst, LAN vor WLAN, das WLAN bleibt verbunden).
+
 ## Neu in Version 1.6: WLAN in den Einstellungen
 
 Bard Hero kann jetzt selbst mit dem WLAN verbinden – jederzeit, auch im Auftritts-Modus und ohne Bard Hero zu

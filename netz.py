@@ -15,10 +15,12 @@ Regeln:
 
 Für Tests: BH_NMCLI (Pfad zu einer nmcli-Attrappe), BH_NETZ_ZEIT (Sekunden fürs Verbinden), BH_NETZ_PUFFER.
 """
+import fcntl
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -35,6 +37,59 @@ GRUENDE = {"passwort": "Passwort falsch", "weg": "Netz nicht erreichbar", "zeit"
 
 class Fehler(ValueError):
     pass
+
+
+# ---------------------------------------------------------------------------------------------------------
+# LAN (Netzwerkkabel): nur /sys und ein ioctl – kein nmcli, wartet nie (darf in die Oberfläche).
+# Eingerichtet wird das LAN von ZynSimple (dj/lan.py: Kabel-Profil, LAN vor WLAN); hier wird es nur angezeigt.
+# ---------------------------------------------------------------------------------------------------------
+SYS_NET = os.environ.get("BH_SYS_NET", "/sys/class/net")
+
+
+def _sys(pfad):
+    try:
+        with open(pfad, encoding="ascii", errors="replace") as f:
+            return f.read().strip()
+    except OSError:                      # carrier ist bei abgeschaltetem Anschluss nicht lesbar
+        return None
+
+
+def lan_stand():
+    """→ {da, kabel, ip, mbit}"""
+    g = next((n for n in ("eth0", "end0") if os.path.isdir(os.path.join(SYS_NET, n))), "")
+    if not g:
+        return {"da": False, "kabel": False, "ip": "", "mbit": 0}
+    b = os.path.join(SYS_NET, g)
+    kabel = _sys(os.path.join(b, "carrier")) == "1"
+    ip, mbit = "", 0
+    if kabel:
+        try:
+            mbit = max(0, int(_sys(os.path.join(b, "speed")) or 0))
+        except ValueError:
+            pass
+        if os.path.isfile(os.path.join(b, "ip4")):                  # nur im nachgebauten /sys der Tests
+            ip = _sys(os.path.join(b, "ip4")) or ""
+        else:
+            try:
+                so = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    ip = socket.inet_ntoa(fcntl.ioctl(so.fileno(), 0x8915, struct.pack("256s", g.encode()))[20:24])
+                finally:
+                    so.close()
+            except OSError:
+                ip = ""
+    return {"da": True, "kabel": kabel, "ip": ip, "mbit": mbit}
+
+
+def lan_text(st):
+    """„LAN: verbunden · IP … · 1000 Mbit/s“ · „LAN: Kabel steckt – wartet auf eine Adresse“ · „LAN: kein Kabel“"""
+    if not st.get("da"):
+        return "LAN: kein Anschluss"
+    if not st.get("kabel"):
+        return "LAN: kein Kabel"
+    if not st.get("ip"):
+        return "LAN: Kabel steckt – wartet auf eine Adresse"
+    return f"LAN: verbunden · IP {st['ip']}" + (f" · {st['mbit']} Mbit/s" if st.get("mbit") else "")
 
 
 def _nm(*args, zeit=20):

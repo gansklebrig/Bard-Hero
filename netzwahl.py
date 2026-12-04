@@ -80,8 +80,30 @@ def auge(s, mitte, groesse, offen, farbe):
 # ---------------------------------------------------------------------------------------------------------
 # Die Zeile „📶 WLAN“ in den Einstellungen
 # ---------------------------------------------------------------------------------------------------------
+_lan = {"zeit": -9.0, "st": {"da": False, "kabel": False, "ip": "", "mbit": 0}}
+
+
+def lan():
+    """LAN-Stand (nur /sys, wartet nie) – höchstens 1 s alt, damit das Zeichnen je Bild nichts kostet."""
+    if time.monotonic() - _lan["zeit"] >= 1.0:
+        _lan["zeit"] = time.monotonic()
+        try:
+            _lan["st"] = netz.lan_stand()
+        except Exception:
+            pass
+    return _lan["st"]
+
+
 def kurz_text(app):
-    """Wert der Menüzeile: Netz + IP."""
+    """Wert der Menüzeile: LAN-IP (wenn ein Kabel steckt) + Netz + IP."""
+    t = _kurz_wlan(app)
+    ls = lan()
+    if ls.get("ip"):
+        return f"LAN {ls['ip']} · {t}" if t != "nicht verbunden" else f"LAN {ls['ip']}"
+    return t
+
+
+def _kurz_wlan(app):
     v = verwalter(app)
     st = v.stand
     if v.arbeit == "verbindet":
@@ -261,6 +283,11 @@ class WlanListe:
         self.zurueck_rect.topright = (W * 0.96, H * 0.03)
         g.rrect(s, g.KARTE2, self.zurueck_rect, 10)
         g.text_zeigen(s, "Zurück", int(H * 0.032), self.zurueck_rect.center, g.CHAMP)
+        # LAN (Kabel) oben: verbunden · IP … oder kein Kabel – liest nur /sys, ändert sich beim Ein-/Ausstecken von selbst
+        ls = lan()
+        self.lan_text = netz.lan_text(ls)
+        g.text_zeigen(s, self.lan_text[:60], int(H * 0.03), (self.zurueck_rect.left - W * 0.025, H * 0.07),
+                      g.GRUEN if ls.get("ip") else (g.GOLD if ls.get("kabel") else g.TX2), "rechts")
         # Stand und IP – groß
         st = v.stand
         w, k = st.get("wlan"), st.get("kabel")
