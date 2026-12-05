@@ -30,6 +30,8 @@ jobs:
         run: python3 tests/netz_test.py /tmp/bh-fotos
       - name: Bluetooth (bluetooth.py-Attrappe – Suchen, Verbinden, Trennen, Vergessen, Zeitgrenze, Oberfläche wartet nie)
         run: python3 tests/bluetooth_test.py /tmp/bh-fotos
+      - name: DIN-Buchse (pty-Attrappe – Overlay, termios2 ok, termios2 scheitert laut, zyngemeinsam, belegte Buchse)
+        run: python3 tests/din_test.py
       - name: Installation testen
         run: |
           BH_KEIN_DIENST=1 BH_DIR=/tmp/bh-install bash install.sh

@@ -4,6 +4,24 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.81: DIN-Buchse immer mit der richtigen Geschwindigkeit
+
+Die MIDI-Buchse (DIN, z. B. Keytar oder Handpan) braucht 31250 Baud. Bisher stellte Bard Hero das mit `stty` ein;
+ohne das Overlay `midi-uart` kennt `stty` diese Zahl aber nicht – die Buchse lief dann still auf 38400 und es kam
+nur Kauderwelsch an. Jetzt:
+
+- Ist die gemeinsame Bibliothek der Zynthian-Apps da (`zyngemeinsam`, kommt mit ZynSimple), stellt sie die Buchse
+  ein – dieselbe Stelle wie bei allen anderen Programmen.
+- Sonst macht Bard Hero es selbst genauso: Overlay `midi-uart` aktiv → 38400 (das ergibt 31250 an der Buchse);
+  ohne Overlay echte 31250 direkt beim Treiber (termios2) und danach nachgelesen.
+- Klappt das nicht, gibt es **kein stilles Ausweichen** mehr: oben erscheint „DIN-Buchse: 31250 Baud nicht
+  einstellbar“, in „MIDI prüfen“ steht die Buchse rot, und der Grund steht im Protokoll (`journalctl -u bard-hero`).
+- Hält schon ein anderes Programm die Buchse (ttymidi, der MIDI-Verteiler, Tekk-Maschine …), öffnet Bard Hero sie
+  nicht – es gibt nie zwei Leser, die sich die Noten teilen. „MIDI prüfen“ zeigt dann „belegt von …“. Alle 10 s
+  wird nachgesehen, ob sie wieder frei ist.
+- Das blinde Umschalten zwischen 31250 und 38400 bei Datensalat ist weg; stattdessen steht dort
+  „Datensalat – Kabel prüfen“.
+
 ## Neu in Version 1.8: Bluetooth in den Einstellungen
 
 Die Musik geht auf Wunsch **zusätzlich** an einen Bluetooth-Lautsprecher, Kopfhörer oder die Anlage – der
@@ -101,8 +119,8 @@ suchen“). Gibt es eins, steht im Titelmenü „⬆ Update auf Version …“.
   mit ✓ (SEL/Enter) wird genau dieser Kanal fest eingestellt. Kommt gar nichts an, liegt es nicht am Kanal,
   sondern an Kabel/Buchse.
 - **MIDI-Kanal (Eingang):** „alle“ (Standard) oder nur Kanal 1–16 – andere Kanäle werden dann ignoriert.
-- **DIN-Buchse:** Bard Hero liest sie jetzt robuster (auch neben JACK) und stellt die Baudrate selbst richtig,
-  wenn nur Datensalat ankommt.
+- **DIN-Buchse:** Bard Hero liest sie selbst, wenn kein anderes Programm sie hält, und stellt 31250 Baud ein
+  (siehe „Neu in Version 1.81“). Geht das nicht, steht es rot da – nie still eine falsche Geschwindigkeit.
 - **Lautstärke:** Drehregler 1 am Zynthian ist überall die Gesamtlautstärke (mit Anzeige), auch mitten im Lied.
   Welcher Regler: Einstellungen → Lautstärke-Drehregler. Am Computer: + / −.
 

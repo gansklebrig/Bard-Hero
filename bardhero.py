@@ -1835,7 +1835,8 @@ class MidiTest(Szene):
         g.text_zeigen(s, "Gefundene Eingänge", int(H * 0.036), (x, y), g.GOLD, "links")
         y += H * 0.05
         zeilen = [("über JACK: " + q, g.CHAMP) for q in ein.jack_quellen[-6:]]
-        zeilen += [(f"{name}: {st}", g.GRUEN if st.startswith("offen") else g.TX2) for name, st in ein.status.items()]
+        zeilen += [(f"{name}: {st}", g.ROT if ("nicht einstellbar" in st or "Datensalat" in st) else
+                    (g.GRUEN if st.startswith("offen") else g.TX2)) for name, st in ein.status.items()]
         if not zeilen:
             zeilen = [("noch keine – Kabel steckt? Gerät an?", g.ROT)]
         for t, c in zeilen[:9]:
@@ -2217,8 +2218,8 @@ class App:
     def speichern(self):
         speichern(EINST_DATEI, self.e)
 
-    def meldung(self, text):
-        self.meldung_text = (text, time.monotonic() + 3)
+    def meldung(self, text, dauer=3):
+        self.meldung_text = (text, time.monotonic() + dauer)
 
     def geraet_name(self, geraet):
         if geraet is None:
@@ -2432,6 +2433,11 @@ class App:
             elif ev.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
                 pos = ev.pos if ev.type == pygame.MOUSEBUTTONDOWN else (ev.x * self.groesse[0], ev.y * self.groesse[1])
                 self.szene.tipp(pos)
+        din_fehler = getattr(self.eingaben, "din_fehler", "")
+        if din_fehler != getattr(self, "din_fehler_gezeigt", ""):
+            self.din_fehler_gezeigt = din_fehler
+            if din_fehler:                      # laut im Bild – nie still auf eine falsche Baudrate
+                self.meldung(din_fehler, 10)
         for ev in self.eingaben.holen():
             if ev[0] == "taste" and ev[2] == "BACK_LANG":
                 if dauertest_laeuft():          # BACK lange halten beendet den Dauertest

@@ -13,18 +13,24 @@ Ereignis = (art, geraet, wert, zeit, extra)
   art: an · aus (Note) · cc · taste (Taste gedrückt/losgelassen, extra 1/0) · dreh · ton (Meldung der Ton-Maschine)
 """
 import collections
+import fcntl
 import glob
 import os
 import re
 import select
 import socket
-import subprocess
+import struct
+import sys
+import termios
 import threading
 import time
+import tty
 
 SPIEL = os.environ.get("BH_SPIEL_SOCK", "/tmp/bardhero-spiel.sock")
 TASTEN_SOCK = os.environ.get("BH_TASTEN_SOCK", "/tmp/bardhero-tasten.sock")
 DIN = os.environ.get("BH_DIN", "/dev/ttyAMA0")
+PROC = os.environ.get("BH_PROC", "/proc")
+DIN_BELEGT_PAUSE = 10.0      # so oft wird nachgesehen, ob ein anderes Programm die Buchse wieder freigegeben hat
 
 # Standard-Belegung der Hero-Spuren
 MIDI_TONKLASSE = {0: 0, 2: 1, 4: 2, 5: 3, 7: 4}                 # C D E F G (jede Oktave)
@@ -33,20 +39,139 @@ TASTATUR_SPUREN = [["1", "a"], ["2", "s"], ["3", "d"], ["4", "f"], ["5", "g"], [
 SPUR_NAMEN_MIDI = ["C", "D", "E", "F", "G"]
 
 
-def din_baud():
-    """Baudrate der DIN-Buchse: mit dem Overlay „midi-uart“ steht 38400 für echte 31250 Baud, sonst 31250 direkt."""
-    if os.environ.get("BH_DIN_BAUD"):
-        return os.environ["BH_DIN_BAUD"]
-    for p in ("/boot/firmware/config.txt", "/boot/config.txt"):
+try:                                   # gemeinsame Bibliothek aller Zynthian-Apps (kommt mit ZynSimple)
+    import zyngemeinsam
+    if getattr(zyngemeinsam, "API_VERSION", 0) < 1:
+        raise ImportError
+    from zyngemeinsam import midi as zg_midi
+except ImportError:
+    zyngemeinsam = zg_midi = None
+if os.environ.get("BH_OHNE_ZYNGEMEINSAM"):  # Tests: eingebauten Rückfall erzwingen
+    zyngemeinsam = zg_midi = None
+
+BOOT_KONFIG = os.environ.get("BH_BOOT_KONFIG", "")      # leer = /boot/firmware/config.txt, dann /boot/config.txt
+BAUD_FEHLER = "DIN-Buchse: 31250 Baud nicht einstellbar"
+
+
+def _log(text):
+    print(time.strftime("%F %T"), "Bard Hero:", text, file=sys.stderr, flush=True)   # landet im Journal des Dienstes
+
+
+def overlay_midi_uart(pfad=None):
+    """Overlay „midi-uart“ in der config.txt aktiv? True/False – None, wenn keine config.txt lesbar ist."""
+    pfad = pfad or BOOT_KONFIG
+    for p in ([pfad] if pfad else ["/boot/firmware/config.txt", "/boot/config.txt"]):
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-            if re.search(r"^\s*dtoverlay\s*=\s*midi-uart", text, re.M):
-                return "38400"
-            return "31250"
+                return re.search(r"^\s*dtoverlay\s*=\s*midi-uart", f.read(), re.M) is not None
         except OSError:
             continue
-    return "38400"
+    return None
+
+
+def baud_31250(fd):
+    """Echte 31250 Baud über termios2/BOTHER (stty und termios kennen die Zahl nicht) – und nachlesen.
+    → True nur, wenn die Schnittstelle danach wirklich 31250 meldet."""
+    TCGETS2, TCSETS2, CBAUD, BOTHER = 0x802C542A, 0x402C542B, 0o010017, 0o010000
+    st = struct.Struct("<4I B 19s 2I")
+    try:
+        roh = bytearray(st.size)
+        fcntl.ioctl(fd, TCGETS2, roh)
+        i, o, c, l_, line, cc, _, _ = st.unpack(bytes(roh))
+        c = (c & ~CBAUD & ~(CBAUD << 16)) | BOTHER | (BOTHER << 16)
+        fcntl.ioctl(fd, TCSETS2, st.pack(i, o, c, l_, line, cc, 31250, 31250))
+        roh = bytearray(st.size)
+        fcntl.ioctl(fd, TCGETS2, roh)
+        w = st.unpack(bytes(roh))
+        return w[6] == 31250 and w[7] == 31250
+    except (OSError, struct.error, TypeError, ValueError):
+        return False
+
+
+def _din_baud_eingebaut(fd):
+    """Rückfall, wenn zyngemeinsam fehlt – dieselbe Logik wie zyngemeinsam.midi.din_baud_einstellen:
+      • Overlay midi-uart aktiv → 38400 einstellen (der Treiber macht daraus 31250 an der Buchse)
+      • sonst echte 31250 über termios2/BOTHER, nachgelesen
+      • klappt das nicht: ok = False – NIE still auf 38400 (ohne Overlay käme nur Kauderwelsch an)
+    → {"ok", "overlay", "baud", "text"}"""
+    overlay = overlay_midi_uart()
+    unbekannt = overlay is None
+    if unbekannt:
+        overlay = True                 # wie das Zynthian-Abbild (setzt das Overlay) – steht aber im Text
+    try:
+        tty.setraw(fd)
+    except (termios.error, OSError):
+        return {"ok": False, "overlay": overlay, "baud": "", "text": "keine serielle Schnittstelle"}
+    if overlay:
+        try:
+            a = termios.tcgetattr(fd)
+            a[4] = a[5] = termios.B38400
+            termios.tcsetattr(fd, termios.TCSANOW, a)
+            ok = termios.tcgetattr(fd)[4] == termios.B38400
+        except (termios.error, OSError):
+            ok = False
+        text = "31250 Baud (Overlay midi-uart, eingestellt 38400)" if ok else "38400 ließ sich nicht einstellen"
+        if unbekannt:
+            text += " · config.txt nicht lesbar – Overlay angenommen"
+        return {"ok": ok, "overlay": True, "baud": "31250" if ok else "", "text": text}
+    if baud_31250(fd):
+        return {"ok": True, "overlay": False, "baud": "31250", "text": "31250 Baud (termios2)"}
+    return {"ok": False, "overlay": False, "baud": "", "text": "kein Overlay midi-uart und termios2 abgelehnt"}
+
+
+def din_baud_einstellen(fd):
+    """DIE Stelle für die Geschwindigkeit der DIN-Buchse: zyngemeinsam, wenn da – sonst der eingebaute Rückfall."""
+    if zg_midi is not None and hasattr(zg_midi, "din_baud_einstellen"):
+        try:
+            erg = zg_midi.din_baud_einstellen(fd)
+            if isinstance(erg, dict) and "ok" in erg:
+                erg.setdefault("text", "")
+                erg["quelle"] = "zyngemeinsam"
+                return erg
+        except Exception as e:                       # Fehler in der Bibliothek → lieber selbst einstellen
+            _log(f"zyngemeinsam.midi.din_baud_einstellen: {e} – nehme eingebaute Logik")
+    erg = _din_baud_eingebaut(fd)
+    erg["quelle"] = "eingebaut"
+    return erg
+
+
+def tty_benutzer(pfad, ich=None):
+    """Welche anderen Programme haben die Buchse offen? (ttymidi, MIDI-Verteiler, Tekk-Maschine …) – zwei Leser an
+    einer seriellen Buchse teilen sich die Bytes zufällig, Noten kämen zerstückelt an. → [(pid, name)]"""
+    if zg_midi is not None and hasattr(zg_midi, "tty_benutzer"):
+        try:
+            return list(zg_midi.tty_benutzer(pfad, ich))
+        except Exception:
+            pass
+    ich = os.getpid() if ich is None else ich
+    try:
+        ziel = os.path.realpath(pfad)
+    except OSError:
+        return []
+    erg = []
+    try:
+        pids = [int(p) for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return []
+    for pid in pids:
+        if pid == ich:
+            continue
+        try:
+            for fd in os.listdir(f"{PROC}/{pid}/fd"):
+                try:
+                    if os.readlink(f"{PROC}/{pid}/fd/{fd}") == ziel:
+                        try:
+                            with open(f"{PROC}/{pid}/comm", encoding="utf-8", errors="replace") as f:
+                                name = f.read().strip() or str(pid)
+                        except OSError:
+                            name = str(pid)
+                        erg.append((pid, name))
+                        break
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return erg
 
 
 class MidiParser:
@@ -100,6 +225,11 @@ class Eingaben:
         self.monitor = collections.deque(maxlen=14)   # (zeit, quelle, kanal, bytes, angenommen)
         self.status = {}                   # Quelle → Zustand (für „MIDI prüfen“)
         self.jack_quellen = []
+        self.din_baud = ""
+        self.din_einstellung = None        # Ergebnis von din_baud_einstellen
+        self.din_fehler = ""               # laut im Bild (App.schritt) und im Protokoll
+        self.din_naechster = 0.0
+        self.din_bytes = self.din_msgs = 0
         try:
             os.remove(SPIEL)
         except OSError:
@@ -186,15 +316,9 @@ class Eingaben:
                         continue
                     try:
                         if pfad == DIN:
-                            baud = getattr(self, "din_baud", None) or din_baud()
-                            self.din_baud = baud
-                            if subprocess.call(["stty", "-F", pfad, baud, "raw", "-echo"],
-                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
-                                baud = "38400"
-                                subprocess.call(["stty", "-F", pfad, baud, "raw", "-echo"],
-                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                            fd = os.open(pfad, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
-                            self.status[name] = f"offen ({pfad}, {baud} Baud)"
+                            fd = self._din_oeffnen(pfad, name)
+                            if fd is None:
+                                continue
                         else:
                             fd = os.open(pfad, os.O_RDONLY | os.O_NONBLOCK)
                             self.status[name] = f"offen ({pfad})"
@@ -233,15 +357,47 @@ class Eingaben:
                 if pfad == DIN:
                     self._din_pruefen(pfad, len(daten), len(msgs))
 
+    def _din_oeffnen(self, pfad, name):
+        """DIN-Buchse öffnen und auf 31250 Baud stellen. → fd oder None (dann steht der Grund in status/din_fehler).
+        Hält schon ein anderes Programm die Buchse, wird sie nicht geöffnet – nie zwei Leser."""
+        jetzt = time.monotonic()
+        if jetzt < self.din_naechster:
+            return None
+        andere = tty_benutzer(pfad)
+        if andere:
+            self.din_naechster = jetzt + DIN_BELEGT_PAUSE
+            namen = ", ".join(sorted({n for _, n in andere}))
+            self.status[name] = f"belegt von {namen} – Bard Hero liest nicht mit"
+            return None
+        fd = os.open(pfad, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        erg = din_baud_einstellen(fd)
+        self.din_einstellung = erg
+        if not erg.get("ok"):
+            os.close(fd)
+            self.din_naechster = jetzt + DIN_BELEGT_PAUSE * 6        # nicht dauernd neu versuchen
+            text = f"{BAUD_FEHLER} ({erg.get('text') or 'unbekannt'})"
+            self.status[name] = "31250 Baud nicht einstellbar!"          # kurz – Einzelheiten in din_fehler
+            if self.din_fehler != text:
+                _log(text)
+            self.din_fehler = text
+            return None
+        self.din_fehler = ""
+        self.din_baud = erg.get("baud", "31250")
+        self.status[name] = f"offen ({pfad}, 31250 Baud)"
+        _log(f"DIN-Buchse {pfad}: {erg.get('text')} [{erg.get('quelle')}]")
+        return fd
+
     def _din_pruefen(self, pfad, nbytes, nmsgs):
-        """Kommen an der DIN-Buchse Bytes, aber keine gültigen Nachrichten, stimmt die Baudrate nicht → umschalten."""
-        self.din_bytes = getattr(self, "din_bytes", 0) + nbytes
-        self.din_msgs = getattr(self, "din_msgs", 0) + nmsgs
+        """Kommen an der DIN-Buchse Bytes, aber keine gültigen Nachrichten, stimmt etwas nicht. Früher wurde hier
+        blind zwischen 31250 und 38400 umgeschaltet – das ergab ohne Overlay Kauderwelsch. Jetzt nur laut melden."""
+        self.din_bytes += nbytes
+        self.din_msgs += nmsgs
         if self.din_msgs == 0 and self.din_bytes >= 24:
-            self.din_baud = "31250" if getattr(self, "din_baud", din_baud()) == "38400" else "38400"
-            subprocess.call(["stty", "-F", pfad, self.din_baud, "raw", "-echo"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.status["MIDI-Buchse"] = f"offen ({pfad}, {self.din_baud} Baud – umgeschaltet)"
+            text = "DIN-Buchse: nur Datensalat – Kabel oder Baudrate prüfen"
+            self.status["MIDI-Buchse"] = "offen, aber Datensalat – Kabel prüfen"
+            if self.din_fehler != text:
+                _log(text)
+            self.din_fehler = text
             self.din_bytes = 0
         elif self.din_msgs and self.din_bytes > 10000:
             self.din_bytes = self.din_msgs = 1

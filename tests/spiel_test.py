@@ -381,6 +381,15 @@ def main():
         fehler.append(f"Kanal-Filter: {angekommen}")
     app.e["midi_kanal"] = 0
     app.kanal_setzen()
+    # DIN-Buchse: Baudrate nicht einstellbar → laut im Bild (Meldung) und rot in „MIDI prüfen“
+    ein.status["MIDI-Buchse"] = "31250 Baud nicht einstellbar!"
+    ein.din_fehler = "DIN-Buchse: 31250 Baud nicht einstellbar (Test)"
+    laufen(app, 0.2)
+    foto(app, "20b-din-fehler")
+    if "31250 Baud nicht einstellbar" not in app.meldung_text[0]:
+        fehler.append(f"DIN-Fehler nicht im Bild: {app.meldung_text}")
+    ein.din_fehler = ""
+    ein.status.pop("MIDI-Buchse", None)
     # Drehregler 1 = Lautstärke
     vorher = app.e["pegel"]["master"]
     app.eingaben.q.append(("dreh", "zyn", 0, time.monotonic(), -5))
