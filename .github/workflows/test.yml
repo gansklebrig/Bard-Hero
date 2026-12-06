@@ -25,6 +25,8 @@ jobs:
         run: python3 tests/lieder_pruefen.py
       - name: Spiel durchspielen (ohne Bildschirm)
         run: python3 tests/spiel_test.py /tmp/bh-fotos
+      - name: Bild bleibt für immer an (Schoner/DPMS aus, nichts schaltet das Bild ab)
+        run: python3 tests/bild_an_test.py
       - name: Auftritts-Modus und Dauertest
         run: python3 tests/modus_test.py
       - name: WLAN (nmcli-Attrappe – Liste, Verbinden, falsches Passwort, Zeitüberschreitung, Oberfläche wartet nie)

@@ -10,7 +10,10 @@ DATEN="${BH_DATEN:-/zynthian/zynthian-my-data/bardhero}"
 [ -f /zynthian/zynthian-my-data/dj/einstellungen.sh ] && source /zynthian/zynthian-my-data/dj/einstellungen.sh
 [ -f "$DATEN/einstellungen.sh" ] && source "$DATEN/einstellungen.sh"
 
+# Bild bleibt für immer an: kein Bildschirmschoner, kein DPMS, Hintergrundlicht an (kann vom Energiesparen des
+# Zynthian aus geblieben sein). Die ZynSimple-Wache prüft das jede Minute nach und protokolliert, falls es wieder aus war.
 xset s off -dpms s noblank 2>/dev/null
+for b in /sys/class/backlight/*/bl_power; do [ -w "$b" ] && echo 0 > "$b" 2>/dev/null; done
 command -v xsetroot >/dev/null && xsetroot -solid "#0b0908"
 
 # Drehung des eingebauten Displays – beim V5 ist es kopfüber eingebaut

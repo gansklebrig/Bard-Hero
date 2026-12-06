@@ -4,6 +4,17 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.84: Das Bild bleibt für immer an
+
+Nach längerer Zeit ohne Eingabe konnte das Bild schwarz werden. Die Hauptursache lag im Mischpult (das Energiesparen des
+Zynthian, ab Werk nach 10 Minuten: Bildschirm, Hintergrundlicht und Prozessor herunter) – das stellt ZynSimple ab 11.03
+ab. In Bard Hero schaltet `spiel-sitzung.sh` wie bisher Bildschirmschoner und DPMS aus (`xset s off -dpms s noblank`)
+und jetzt zusätzlich das **Hintergrundlicht an**, falls es aus dem Mischpult heraus aus geblieben ist. Die
+ZynSimple-Wache prüft jede Minute nach und schreibt eine Zeile `BILD …` ins Protokoll, falls etwas das Bild ausgeschaltet
+hatte. Bard Hero selbst schaltet das Bild nie ab (das Abdunkeln hinter Menüs ist nur ein Schleier im Bild).
+
+Test: `tests/bild_an_test.py`.
+
 ## Neu in Version 1.83: Hotkeys und Regler gelten auch, während ein Menü offen ist
 
 Ist ein Menü offen – das Menü (MENU), das System-Menü (BACK 3 s), WLAN, Passwort, Bluetooth oder die Pause im Spiel –,
