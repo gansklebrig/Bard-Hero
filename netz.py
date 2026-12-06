@@ -453,3 +453,39 @@ class Verwalter:
 
     def ip(self):
         return self.stand.get("ip") or ip_schnell()
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Gemeinsame Bibliothek (zyngemeinsam API 2): DER WLAN-Verwalter und das LAN aller Zynthian-Apps.
+# Ist sie da, kommen Verwalter (nmcli im Hintergrund-Faden, Rückfall aufs vorige Netz, „hartnäckig“), Gründe und der
+# LAN-Stand von dort – ein Fix wirkt dann in jeder App. Ohne sie bleibt alles oben (der bisherige eigene Weg).
+# Die Test-Schalter BH_NMCLI / BH_NETZ_ZEIT / BH_NETZ_PUFFER / BH_SYS_NET gelten für beide Wege.
+# ---------------------------------------------------------------------------------------------------------
+import gemeinsam  # noqa: E402
+
+QUELLE = "eigen"
+if gemeinsam.zg is not None:
+    try:
+        from zyngemeinsam import netz as _zg_netz, netz_lan as _zg_lan
+    except ImportError:
+        _zg_netz = None
+    if _zg_netz is not None:
+        if os.environ.get("BH_NMCLI"):
+            _zg_netz.NMCLI = NMCLI
+        if os.environ.get("BH_NETZ_ZEIT"):
+            _zg_netz.ZEIT = ZEIT
+        if os.environ.get("BH_NETZ_PUFFER"):
+            _zg_netz.PUFFER = PUFFER
+        _eigen_lan_stand = lan_stand
+
+        def _zg_lan_stand():
+            """→ {da, kabel, ip, mbit} aus zyngemeinsam.netz_lan (nur /sys, wartet nie)."""
+            try:
+                st = _zg_lan.stand(SYS_NET)
+                return {k: st.get(k) for k in ("da", "kabel", "ip", "mbit")}
+            except Exception:
+                return _eigen_lan_stand()
+
+        globals().update(lan_stand=_zg_lan_stand, Verwalter=_zg_netz.Verwalter)   # bewusst ersetzt
+        GRUENDE = dict(GRUENDE, **_zg_netz.GRUENDE)
+        QUELLE = "zyngemeinsam"

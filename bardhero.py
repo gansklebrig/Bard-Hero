@@ -32,13 +32,25 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 import aktualisieren as akt  # noqa: E402
+import aufnahme  # noqa: E402
 import chart  # noqa: E402
 import eingabe  # noqa: E402
+import gemeinsam  # noqa: E402
 import grafik as g  # noqa: E402
+import haltetaste  # noqa: E402
+import leiste  # noqa: E402
 import licht  # noqa: E402
 import netzwahl  # noqa: E402
 import bluetoothwahl  # noqa: E402
+import seiten  # noqa: E402
 from ton import ZUSTAND, ZUSTAND_DATEI, STEUER  # noqa: E402
+
+# Gemeinsame Bibliothek aller Zynthian-Apps (API 2, installiert oder Ersatzkopie) – ohne sie: der bisherige eigene Weg
+zg = gemeinsam.zg
+zg_auftritt = zg_update = zg_buehne = zg_tasten = zg_midiweg = None
+if zg is not None:
+    from zyngemeinsam import auftritt as zg_auftritt, buehne as zg_buehne, midiweg as zg_midiweg  # noqa: E402
+    from zyngemeinsam import tasten as zg_tasten, update as zg_update  # noqa: E402
 
 DATEN = os.environ.get("BH_DATEN", "/zynthian/zynthian-my-data/bardhero")
 EINST_DATEI = os.path.join(DATEN, "einstellungen.json")
@@ -53,14 +65,51 @@ AUFTRITT_DATEI = os.environ.get("ZS_AUFTRITT", "/zynthian/zynthian-my-data/auftr
 
 
 def dauertest_laeuft():
+    if zg_auftritt is not None:
+        return zg_auftritt.dauertest_laeuft()
     try:
         return time.time() - os.path.getmtime(DAUERTEST_MARKE) < 90
     except OSError:
         return False
 
 
+def dauertest_stoppen():
+    if zg_auftritt is not None:
+        return zg_auftritt.dauertest_stoppen()
+    try:
+        open(DAUERTEST_STOPP, "w").close()
+        return True
+    except OSError:
+        return False
+
+
 def auftritt_an():
+    if zg_auftritt is not None:
+        return zg_auftritt.an()
     return os.path.exists(AUFTRITT_DATEI)
+
+
+def auftritt_aus():
+    """„Auftritts-Modus ist an – ausschalten“ (kehrt sofort zurück)."""
+    if zg_auftritt is not None:
+        zg_auftritt.setzen(False, von="bardhero")
+        return
+    try:
+        os.remove(AUFTRITT_DATEI)
+    except OSError:
+        pass
+
+
+def updates_gesperrt():
+    """→ (gesperrt, Grund): Auftritts-Modus oder „Updates für heute sperren“."""
+    if zg_auftritt is not None:
+        try:
+            return zg_auftritt.updates_gesperrt()
+        except Exception:
+            pass
+    return (True, "Auftritts-Modus") if auftritt_an() else (False, "")
+
+
 def _version():
     try:
         with open(os.path.join(HIER, "VERSION"), encoding="utf-8") as f:
@@ -271,22 +320,52 @@ class Spieler:
 # Menü-Baustein
 # ---------------------------------------------------------------------------------------------------------
 class Menue:
+    """Eine flache, blätterbare Liste. Einträge (schlüssel, text, wert_oder_None); Schlüssel mit „#“ vorne sind
+    Überschriften (nicht wählbar). Passt die Liste nicht ins Feld, blättert sie mit der Auswahl mit."""
+
     def __init__(self, eintraege, wahl=0):
         self.e = eintraege                # [(schlüssel, text, wert_oder_None)]
-        self.wahl = wahl
-        self.rects = []
+        self.wahl = max(0, min(wahl, len(eintraege) - 1)) if eintraege else 0
+        self.rects = []                   # (index, rect)
+        self.start = 0
+        if self.e and self.titel(self.wahl):
+            self._weiter(1)
+
+    def titel(self, i):
+        return str(self.e[i][0]).startswith("#")
+
+    def _weiter(self, d, rund=True):
+        n = len(self.e)
+        i = self.wahl
+        for _ in range(n):
+            j = i + d
+            if rund:
+                j %= n
+            elif not 0 <= j < n:
+                return
+            i = j
+            if not self.titel(i):
+                self.wahl = i
+                return
 
     def nav(self, n):
         if n == "hoch":
-            self.wahl = (self.wahl - 1) % len(self.e)
+            self._weiter(-1)
         elif n == "runter":
-            self.wahl = (self.wahl + 1) % len(self.e)
+            self._weiter(1)
         elif isinstance(n, tuple) and n[0] == "dreh":
-            self.wahl = max(0, min(len(self.e) - 1, self.wahl + (1 if n[1] > 0 else -1)))
+            self._weiter(1 if n[1] > 0 else -1, rund=False)
+
+    def waehlen_schluessel(self, k):
+        for i, e in enumerate(self.e):
+            if e[0] == k:
+                self.wahl = i
+                return True
+        return False
 
     def tipp(self, pos):
-        for i, r in enumerate(self.rects):
-            if r.collidepoint(pos):
+        for i, r in self.rects:
+            if r.collidepoint(pos) and not self.titel(i):
                 self.wahl = i
                 return True
         return False
@@ -299,20 +378,37 @@ class Menue:
         x, y, w, h = rect
         n = len(self.e)
         zh = min(h / max(1, n), (groesse or h / 7) * 1.9)
+        min_zh = (groesse or h / 14) * 1.55
+        sichtbar = n
+        if zh < min_zh:                                   # passt nicht: blättern, Auswahl bleibt im Blick
+            zh = min_zh
+            sichtbar = max(3, int(h // zh))
+            if self.wahl < self.start + 1:
+                self.start = max(0, self.wahl - 1)
+            elif self.wahl > self.start + sichtbar - 2:
+                self.start = min(n - sichtbar, self.wahl - sichtbar + 2)
+            self.start = max(0, min(self.start, n - sichtbar))
+        else:
+            self.start = 0
         gr = groesse or int(min(zh * 0.42, h * 0.07))
         self.rects = []
-        for i, (k, t, v) in enumerate(self.e):
-            r = pygame.Rect(x, y + i * zh + zh * 0.08, w, zh * 0.84)
+        for k, i in enumerate(range(self.start, min(n, self.start + sichtbar))):
+            key, t, v = self.e[i]
+            r = pygame.Rect(x, y + k * zh + zh * 0.08, w, zh * 0.84)
+            if self.titel(i):                              # Überschrift
+                g.text_zeigen(s, t, int(gr * 0.9), (r.x + gr * 0.4, r.centery + zh * 0.08), g.GLUT, "links", fett=True)
+                pygame.draw.line(s, g.LINIE, (r.x + gr * 0.4 + g.schrift(int(gr * 0.9), True).size(t)[0] + gr,
+                                              r.centery + zh * 0.08), (r.right, r.centery + zh * 0.08))
+                self.rects.append((i, r))
+                continue
             an = i == self.wahl
             g.rrect(s, (52, 36, 18) if an else (24, 18, 14), r, int(zh * 0.25))
             g.rrect(s, g.GOLD if an else (60, 46, 34), r, int(zh * 0.25), 3 if an else 1)
             if t.startswith("📶 "):                   # WLAN-Zeichen selbst malen
-                gr0 = groesse or int(min(zh * 0.42, h * 0.07))
-                netzwahl.wlan_symbol(s, (r.x + gr0 * 1.3, r.centery), gr0 * 0.9, 100, g.GOLD2 if an else g.GOLD)
+                netzwahl.wlan_symbol(s, (r.x + gr * 1.3, r.centery), gr * 0.9, 100, g.GOLD2 if an else g.GOLD)
                 t = "      " + t[2:]
             elif t.startswith("🎧 "):                 # Kopfhörer-Zeichen selbst malen
-                gr0 = groesse or int(min(zh * 0.42, h * 0.07))
-                bluetoothwahl.kopfhoerer(s, (r.x + gr0 * 1.3, r.centery - gr0 * 0.15), gr0 * 0.9, g.GOLD2 if an else g.GOLD)
+                bluetoothwahl.kopfhoerer(s, (r.x + gr * 1.3, r.centery - gr * 0.15), gr * 0.9, g.GOLD2 if an else g.GOLD)
                 t = "      " + t[2:]
             if v is None:
                 g.text_zeigen(s, t, gr, r.center, g.GOLD2 if an else g.CHAMP)
@@ -323,7 +419,12 @@ class Menue:
                     gz -= 1
                 g.text_zeigen(s, t, gz, (r.x + gr, r.centery), g.GOLD2 if an else g.CHAMP, "links")
                 g.text_zeigen(s, wert, gz, (r.right - gr, r.centery), g.GLUT if an else g.TX2, "rechts")
-            self.rects.append(r)
+            self.rects.append((i, r))
+        if sichtbar < n:                                   # Bildlauf-Strich rechts
+            hh = h * sichtbar / n
+            yy = y + h * self.start / n
+            pygame.draw.rect(s, g.LINIE, (x + w + 4, y, 4, h), border_radius=2)
+            pygame.draw.rect(s, g.GOLD, (x + w + 4, yy, 4, hh), border_radius=2)
 
 
 FORM_WAHL = [("keytar", "Keytar / Keyboard (C D E F G)"), ("reihe5", "5 Tasten in einer Reihe"),
@@ -417,7 +518,7 @@ class Hintergrundbild:
     """Ein laufender Hintergrund mit eigenem Takt (für die Menüs)."""
 
     def __init__(self, app, thema, bpm=110, farbe=g.GLUT):
-        self.hg = g.Hintergrund(thema, app.groesse, app.e["grafik"], farbe)
+        self.hg = g.Hintergrund(thema, app.flaeche, app.e["grafik"], farbe)
         self.bpm = bpm
         self.t0 = time.monotonic()
         self.letzter = -1
@@ -467,6 +568,8 @@ class Lade(Szene):
 
 
 class Titel(Szene):
+    fenster_taste = "ZS3"
+
     def betreten(self):
         self.hg = Hintergrundbild(self.app, "feuerinsel", 100)
         eintraege = [("solo", "Solo spielen", None), ("duell", "Duell · 2 Spieler", None),
@@ -479,7 +582,6 @@ class Titel(Szene):
             eintraege.insert(len(eintraege) - 1, ("auftritt", "Auftritts-Modus ist an – ausschalten", None))
         self.m = Menue(eintraege, min(getattr(self.app, "titel_wahl", 0), len(eintraege) - 1))
         self.app.ton.cmd(cmd="vorschau_aus")
-        self.app.eingaben.leds_alle((40, 14, 0))
         self.flammen = g.Funken(120)
 
     def ereignis(self, ev, nav):
@@ -503,15 +605,13 @@ class Titel(Szene):
             self.app.wechsel(Pegel(self.app, self))
         elif k == "einst":
             self.app.wechsel(Einstellungen(self.app))
-        elif k == "update":
-            self.app.wechsel(Updates(self.app, self))
+        elif k == "update":                    # flach: gleich laden/installieren, Fortschritt unten im Bild
+            self.app.update_los()
+            self.betreten()
         elif k == "raus":
             self.app.wechsel(System(self.app, self))
         elif k == "auftritt":
-            try:
-                os.remove(AUFTRITT_DATEI)
-            except OSError:
-                pass
+            auftritt_aus()
             self.app.titel_wahl = 0
             self.betreten()
 
@@ -538,6 +638,7 @@ class Titel(Szene):
 
 class Spielerwahl(Szene):
     """Wer spielt mit welchem Gerät (Bauform wird erkannt bzw. angelernt), Spielart und Stufe."""
+    fenster_taste = "ZS3"
 
     def __init__(self, app, art):
         super().__init__(app)
@@ -552,6 +653,14 @@ class Spielerwahl(Szene):
 
     def anzahl(self):
         return 2 if self.zwei else 1
+
+    def fang(self):
+        """„Drück eine Taste auf deinem Instrument“: F1–F4 und PLAY melden das Zynthian-Gerät an."""
+        return self.schritt.startswith("geraet")
+
+    def play(self):
+        if not self.fang():
+            self.los()
 
     def baue_menue(self):
         e = self.app.e["spieler"]
@@ -683,6 +792,8 @@ class Spielerwahl(Szene):
 
 
 class Liedwahl(Szene):
+    fenster_taste = "ZS3"
+
     def __init__(self, app, art, spieler):
         super().__init__(app)
         self.art = art
@@ -715,6 +826,9 @@ class Liedwahl(Szene):
             self.app.sfx("menue")
         elif nav == "ok":
             self.starten()
+
+    def play(self):
+        self.starten()
 
     def tipp(self, pos):
         for i, r in self.rects:
@@ -811,6 +925,8 @@ class Liedwahl(Szene):
 
 
 class Spiel(Szene):
+    fenster_taste = "ZS3"
+
     def __init__(self, app, art, spieler, lied):
         super().__init__(app)
         self.art = art
@@ -832,7 +948,7 @@ class Spiel(Szene):
 
     def betreten(self):
         app = self.app
-        W, H = app.groesse
+        W, H = app.flaeche
         sicht = SICHT.get(app.e["tempo"], 1.35)
         n = len(self.spieler)
         for i, sp in enumerate(self.spieler):
@@ -851,12 +967,11 @@ class Spiel(Szene):
             if sp.modus == "hero":
                 namen = self.app.spur_namen(sp, spuren)
             sp.bahn = g.Bahn(rect, sp.modus, spuren, namen, sicht, sp.form)
-        self.hg = g.Hintergrund(self.c["thema"], app.groesse, app.e["grafik"], g.hex2rgb(self.c["farbe"]))
+        self.hg = g.Hintergrund(self.c["thema"], app.flaeche, app.e["grafik"], g.hex2rgb(self.c["farbe"]))
         app.render_pausieren(True)
         app.ton.cmd(cmd="pegel", **app.e["pegel"])
         app.ton.cmd(cmd="laden", ordner=self.ordner, nr=self.nr)
         self.lade_start = time.monotonic()
-        app.eingaben.leds_alle((0, 0, 0))
 
     def start(self):
         vor = 4 * self.schlag
@@ -869,6 +984,40 @@ class Spiel(Szene):
 
     def versatz(self):
         return self.app.e["versatz_ms"] / 1000.0
+
+    # ---- Tasten: im Spiel sind F1–F4 + PLAY die Saiten (Ausnahme von der Grund-Karte) ----
+    def fang(self):
+        """Gehören F1–F4 und PLAY gerade dem Spiel (Saiten)?"""
+        return self.pause is None and self.zustand in ("laden", "spielt")
+
+    def play(self):
+        """PLAY außerhalb des Spielens: in der Pause = weiterspielen."""
+        if self.pause is not None:
+            self.app.sfx("ok")
+            self.fortsetzen()
+
+    def zyn_saiten(self):
+        return any(sp.haupt == "zyn" or sp.geraete is None for sp in self.spieler)
+
+    def karte(self):
+        if not self.fang():
+            return ({"UP": ("Auswahl ▲", licht.GOLD), "DOWN": ("Auswahl ▼", licht.GOLD), "SEL": ("wählen", licht.GRUEN),
+                     "PLAY": ("weiter", licht.GRUEN), "LEFT": None, "RIGHT": None, "F1": None, "F2": None, "F3": None,
+                     "F4": None},
+                    licht.regler_namen(self.app, {i: "Auswahl" for i in licht.freie_regler(self.app)}))
+        insp = any(sp.insp_aktiv for sp in self.spieler)
+        eigene = {"UP": None, "DOWN": None, "LEFT": None, "RIGHT": None, "SEL": None}
+        if self.zyn_saiten():
+            gedrueckt = set()
+            for sp in self.spieler:
+                gedrueckt |= sp.gedrueckt
+            for i, taste in enumerate(eingabe.ZYN_SPUREN):
+                f = licht.ORANGE if insp else SAITEN_LED[i]
+                eigene[taste] = (f"Saite {i + 1}", f if i in gedrueckt else licht.matt(f, 0.35))
+        else:
+            for taste in ("F1", "F2", "F3", "F4"):
+                eigene[taste] = None
+        return eigene, licht.regler_namen(self.app)
 
     # ---- Eingaben ----
     def ereignis(self, ev, nav):
@@ -1005,7 +1154,6 @@ class Spiel(Szene):
         sp.insp_aktiv = True
         sp.text.append(("INSPIRATION!", g.ORANGE, time.monotonic() + 1.6))
         self.app.sfx("inspiration")
-        self.app.eingaben.leds_alle((255, 90, 0))
 
     def gate_pruefen(self):
         for teil in ("lead", "bass"):
@@ -1070,7 +1218,7 @@ class Spiel(Szene):
             if self.pause.tipp(pos):
                 self.pause_waehlen()
             return
-        W, H = self.app.groesse
+        W, H = self.app.flaeche
         if pos[1] < H * 0.12:
             self.pausieren()
 
@@ -1125,8 +1273,6 @@ class Spiel(Szene):
                 if sp.insp <= 0:
                     sp.insp = 0
                     sp.insp_aktiv = False
-                    if not any(x.insp_aktiv for x in self.spieler):
-                        app.eingaben.leds_alle((0, 0, 0))
             sp.fehl_anzeige = max(0.0, sp.fehl_anzeige - dt * 3)
             sp.text = [x for x in sp.text if x[2] > time.monotonic()]
         # Ende
@@ -1181,6 +1327,8 @@ class Spiel(Szene):
         elif -4 * self.schlag - 0.1 < t < 0:
             zahl = int(-t / self.schlag) + 1
             g.text_zeigen(s, str(min(4, zahl)), int(H * 0.2), (W / 2, H * 0.42), g.GOLD2, fett=True)
+        if self.zyn_saiten() and (self.zustand == "laden" or t < 0.5) and not self.pause:
+            g.text_zeigen(s, "Zynthian-Tasten: F1–F4 + PLAY = Saiten", int(H * 0.03), (W / 2, H * 0.6), g.GLUT)
         if self.pause:
             abdunkeln(s, 170)
             g.text_zeigen(s, "Pause", int(H * 0.09), (W / 2, H * 0.16), g.GOLD2, fett=True)
@@ -1256,11 +1404,16 @@ class Spiel(Szene):
             g.text_zeigen(s, "Außen!", int(H * 0.03), (x + b, y - H * 0.03), g.GOLD2)
 
 
+SAITEN_LED = [(0, 140, 40), (160, 10, 10), (140, 120, 0), (110, 20, 140), (160, 60, 0)]   # wie die Notenbahn
+
+
 def heller_rand(c):
     return g.heller(c, 0.7)
 
 
 class Ergebnis(Szene):
+    fenster_taste = "ZS3"
+
     def __init__(self, app, art, spieler, lied):
         super().__init__(app)
         self.art = art
@@ -1286,6 +1439,14 @@ class Ergebnis(Szene):
 
     def tipp(self, pos):
         self.ereignis(None, "ok")
+
+    def play(self):
+        """PLAY = dasselbe Lied nochmal."""
+        if time.monotonic() - self.t0 < 1.0:
+            return
+        neu = [sp.kopie() for sp in self.spieler]
+        self.app.sfx("ok")
+        self.app.wechsel(Spiel(self.app, self.art, neu, self.lied))
 
     def zeichnen(self, s):
         W, H = s.get_size()
@@ -1338,7 +1499,8 @@ class Ergebnis(Szene):
 
 
 class Pegel(Szene):
-    """Ton & Mikrofon: alle Pegel mit Live-Anzeige."""
+    """Ton & Mikrofon: alle Pegel mit Live-Anzeige. Fenster-Taste MIXER („Ton“)."""
+    fenster_taste = "MIXER"
 
     def __init__(self, app, zurueck):
         super().__init__(app)
@@ -1373,7 +1535,7 @@ class Pegel(Szene):
             if self.m.key == "fertig":
                 self.fertig()
             else:
-                W = self.app.groesse[0]
+                W = self.app.flaeche[0]
                 self.aendern(1 if pos[0] > W / 2 else -1)
 
     def aendern(self, d):
@@ -1415,40 +1577,88 @@ class Pegel(Szene):
 
 
 class Einstellungen(Szene):
+    """Das Menü (MENU): EINE flache, blätterbare Liste mit Überschriften – Auftritts-Zeile ganz oben, dann Spiel,
+    Anzeige, MIDI (mit den Zeilen des gemeinsamen MIDI-Wegs), Netz, Update (Überschrift = Version), Gerät.
+    Schalter und Auswahlen ändern sich direkt in der Zeile und werden sofort gespeichert."""
+
     def __init__(self, app, wahl=0):
         super().__init__(app)
         self.netz_merker = {"schau": time.monotonic()}
         netzwahl.verwalter(app).auffrischen()        # leicht und im Hintergrund – der Wert stimmt gleich danach
         self.bt_nr = None
+        self.upd_sig = None
+        self.weg_nr = None
         if bluetoothwahl.da() and not dauertest_laeuft():
             bluetoothwahl.verwalter(app).auffrischen()   # ebenso: ein Blick, kein Dauer-Abfragen
         self.bauen(wahl)
 
-    def bauen(self, wahl=0):
+    def eintraege(self):
         e = self.app.e
-        self.m = Menue([
-            ("grafik", "Grafik", ["Ruhig", "Mittel", "Prächtig"][e["grafik"]]),
-            ("fps", "Bilder pro Sekunde", str(e["fps"])),
-            ("tempo", "Notentempo", {"langsam": "Langsam", "normal": "Normal", "schnell": "Schnell"}[e["tempo"]]),
-            ("versatz", "Verzögerung ausgleichen", f"{e['versatz_ms']} ms"),
-            ("kalib", "Verzögerung messen …", None),
-            ("durchfallen", "Ausbuhen möglich", "an" if e["durchfallen"] else "aus"),
-            ("insp_auto", "Inspiration", "zündet selbst" if e["insp_auto"] else "äußere Tasten zugleich"),
-            ("anlernen1", "Controller einrichten: Spieler 1 …", None),
-            ("anlernen2", "Controller einrichten: Spieler 2 …", None),
-            ("ausgabe", "Bild", {"auto": "automatisch", "display": "Zynthian-Display", "hdmi": "Beamer (HDMI)",
-                                 "beide": "Display + Beamer"}[e["ausgabe"]]),
-            ("midi_kanal", "MIDI-Kanal (Eingang)", "alle" if not e["midi_kanal"] else f"nur Kanal {e['midi_kanal']}"),
-            ("midi_test", "MIDI prüfen …", None),
-            ("wlan", "📶 WLAN", netzwahl.kurz_text(self.app)),
-            ("bluetooth", "🎧 Bluetooth", bluetoothwahl.kurz_text(self.app)),
-            ("updates", "Updates …", f"Version {VERSION}"),
-            ("laut_regler", "Lautstärke-Drehregler", "keiner" if e.get("laut_regler", 0) < 0
-             else f"Regler {e.get('laut_regler', 0) + 1}"),
-            ("fertig", "Fertig", None)], wahl)
+        z = []
+        if auftritt_an():
+            a = zg_auftritt.zeile() if zg_auftritt is not None else None
+            z.append(("auftritt_aus", "Auftritts-Modus ist an – ausschalten", (a or {}).get("wert", "an")))
+        z += [("#spiel", "Spiel", None),
+              ("grafik", "Grafik", ["Ruhig", "Mittel", "Prächtig"][e["grafik"]]),
+              ("fps", "Bilder pro Sekunde", str(e["fps"])),
+              ("tempo", "Notentempo", {"langsam": "Langsam", "normal": "Normal", "schnell": "Schnell"}[e["tempo"]]),
+              ("versatz", "Verzögerung ausgleichen", f"{e['versatz_ms']} ms"),
+              ("kalib", "Verzögerung messen …", None),
+              ("durchfallen", "Ausbuhen möglich", "an" if e["durchfallen"] else "aus"),
+              ("insp_auto", "Inspiration", "zündet selbst" if e["insp_auto"] else "äußere Tasten zugleich"),
+              ("anlernen1", "Controller einrichten: Spieler 1 …", None),
+              ("anlernen2", "Controller einrichten: Spieler 2 …", None),
+              ("#anzeige", "Anzeige und Regler", None),
+              ("ausgabe", "Bild", {"auto": "automatisch", "display": "Zynthian-Display", "hdmi": "Beamer (HDMI)",
+                                   "beide": "Display + Beamer"}[e["ausgabe"]]),
+              ("laut_regler", "Lautstärke-Drehregler", "keiner" if e.get("laut_regler", 0) < 0
+               else f"Regler {e.get('laut_regler', 0) + 1}"),
+              ("#midi", "MIDI", None)]
+        if zg_midiweg is not None:
+            z.append(("midi_kanal", "Keytar-Kanal (Eingang)", self.app.keytar_kanal_text()))
+        else:
+            z.append(("midi_kanal", "MIDI-Kanal (Eingang)", "alle" if not e["midi_kanal"] else f"nur Kanal {e['midi_kanal']}"))
+        z.append(("midi_test", "MIDI prüfen …", None))
+        if zg_midiweg is not None:
+            z.append(("midiweg_seite", "MIDI-Weg als Bild … (PAD)", None))
+            z.append(("buehnen_check", "Bühnen-Check … (PAD 2×)", None))
+            try:
+                zeilen = zg_midiweg.zeilen()
+            except Exception:
+                zeilen = []
+            for zz in zeilen:
+                if zz["schluessel"] == "quelle:keytar:kanal":
+                    continue                         # steht schon oben als „Keytar-Kanal“
+                if zz["art"] == "titel":
+                    z.append(("#mw", zz["text"], None))
+                else:
+                    z.append(("mw:" + zz["schluessel"], zz["text"], zz["wert"]))
+        z += [("#netz", "Netz", None),
+              ("wlan", "📶 WLAN", netzwahl.kurz_text(self.app)),
+              ("bluetooth", "🎧 Bluetooth", bluetoothwahl.kurz_text(self.app)),
+              ("#update", f"Update · installiert: Version {VERSION}", None)]
+        z += self.app.update_zeilen()
+        z += [("#geraet", "Gerät", None),
+              ("bibliothek", "Gemeinsame Bibliothek", gemeinsam.herkunft()),
+              ("system", "Zum Mischpult · Ausschalten · Neu starten …", None),
+              ("fertig", "Fertig", None)]
+        return z
+
+    def bauen(self, wahl=0):
+        alt = getattr(self, "m", None)
+        key = wahl if isinstance(wahl, str) else None
+        if key is None and alt is not None and wahl == alt.wahl:
+            key = alt.key                             # dieselbe Zeile behalten, auch wenn Zeilen dazukommen
+        self.m = Menue(self.eintraege(), wahl if isinstance(wahl, int) else 0)
+        if key is not None:
+            self.m.waehlen_schluessel(key)
+        if alt is not None:
+            self.m.start = alt.start
 
     def ereignis(self, ev, nav):
         if nav == "zurueck":
+            return self.fertig()
+        if nav == "menue":                             # MENU nochmal = zu
             return self.fertig()
         self.m.nav(nav)
         if nav in ("links", "rechts"):
@@ -1468,11 +1678,28 @@ class Einstellungen(Szene):
                 self.app.sfx("ok")
                 self.app.wechsel(netzwahl.WlanListe(self.app, self))
             return
-        if k == "bluetooth":                           # Musik zusätzlich an Bluetooth; fehlt ZynSimple 10.0: nichts tun
+        if k == "bluetooth":                           # Musik zusätzlich an Bluetooth
             if ok and bluetoothwahl.da():
                 self.app.sfx("ok")
                 self.app.wechsel(bluetoothwahl.BluetoothListe(self.app, self))
             return
+        if k.startswith("upd_"):
+            if ok or k in ("upd_auto", "upd_kanal"):
+                self.app.update_aktion(k)
+                self.app.sfx("ok")
+                self.bauen(self.m.wahl)
+            return
+        if k.startswith("mw:"):                        # gemeinsamer MIDI-Weg – gilt in jedem Programm
+            if dauertest_laeuft():
+                return
+            try:
+                wert = zg_midiweg.weiter(k[3:], d)
+                self.app.meldung(f"{self.m.e[self.m.wahl][1]}: {wert}", 2)
+            except Exception as ex:
+                self.app.meldung(f"MIDI-Weg: {ex}")
+            self.app.midiweg_neu()
+            self.app.sfx("menue")
+            return self.bauen(self.m.wahl)
         if k == "grafik":
             e["grafik"] = (e["grafik"] + d) % 3
             self.app.bild_neu()
@@ -1496,16 +1723,31 @@ class Einstellungen(Szene):
             e["ausgabe"] = a[(a.index(e["ausgabe"]) + d) % 4]
             self.app.meldung("Bild-Ausgabe gilt ab dem nächsten Start von Bard Hero")
         elif k == "midi_kanal":
-            e["midi_kanal"] = (e["midi_kanal"] + d) % 17
-            self.app.kanal_setzen()
+            if zg_midiweg is not None:
+                if ok:                                 # SEL: der nächste Ton der Keytar legt ihren Kanal fest
+                    self.app.keytar_erkennen()
+                else:
+                    self.app.keytar_kanal_weiter(d)
+            else:
+                e["midi_kanal"] = (e["midi_kanal"] + d) % 17
+                self.app.kanal_setzen()
         elif k == "laut_regler":
             e["laut_regler"] = (e.get("laut_regler", 0) + 1 + d) % 5 - 1
-        elif k == "updates" and ok:
-            return self.app.wechsel(Updates(self.app, self))
         elif k == "midi_test" and ok:
             return self.app.wechsel(MidiTest(self.app, self))
+        elif k == "midiweg_seite" and ok:
+            return self.app.wechsel(seiten.MidiWeg(self.app, self))
+        elif k == "buehnen_check" and ok:
+            return self.app.wechsel(seiten.BuehnenCheck(self.app, self))
+        elif k == "auftritt_aus" and ok:
+            auftritt_aus()
+            self.app.meldung("Auftritts-Modus ist aus")
+        elif k == "system" and ok:
+            return self.app.wechsel(System(self.app, self))
         elif k == "fertig" and ok:
             return self.fertig()
+        else:
+            return
         self.app.sfx("menue")
         self.app.speichern()
         self.bauen(self.m.wahl)
@@ -1520,36 +1762,46 @@ class Einstellungen(Szene):
         if bt is not None and bt.nr != self.bt_nr:
             self.bt_nr = bt.nr
             neu = True
+        sig = self.app.update_signatur()
+        if sig != self.upd_sig:
+            self.upd_sig = sig
+            neu = True
+        if self.app.weg_nr != self.weg_nr:
+            self.weg_nr = self.app.weg_nr
+            neu = True
         if neu:
             self.bauen(self.m.wahl)
 
     def karte(self):
-        """Tastenlicht der Einstellungen (licht.karte)."""
+        """Tastenlicht des Menüs (fließt in App.karte → LEDs und Tastenkarte)."""
         k = self.m.key
-        oeffnen = k in ("kalib", "anlernen1", "anlernen2", "midi_test", "updates", "wlan", "bluetooth", "fertig")
+        oeffnen = k in ("kalib", "anlernen1", "anlernen2", "midi_test", "wlan", "bluetooth", "fertig", "midiweg_seite",
+                        "buehnen_check", "system", "auftritt_aus", "bibliothek") or k.startswith("upd_")
         bt_fehlt = k == "bluetooth" and not bluetoothwahl.da()
         tasten = {"UP": ("Auswahl ▲", licht.GOLD), "DOWN": ("Auswahl ▼", licht.GOLD),
                   "LEFT": ("ändern ◀", licht.MATT if oeffnen else licht.GOLD),
                   "RIGHT": ("ändern ▶", licht.MATT if oeffnen else licht.GOLD),
-                  "SEL": ("öffnen" if oeffnen else "ändern", licht.GRUEN),
-                  "PLAY": ("wie SEL", licht.matt(licht.GRUEN)),
-                  "BACK": ("fertig", licht.ROT), "STOP": ("fertig", licht.matt(licht.ROT))}
-        if bt_fehlt:                                   # braucht ZynSimple 10.0 – SEL tut hier nichts
+                  "SEL": ("öffnen" if oeffnen else ("erkennen" if k == "midi_kanal" and zg_midiweg else "ändern"),
+                          licht.GRUEN)}
+        if bt_fehlt or k == "bibliothek":
             tasten["SEL"] = ("–", licht.MATT)
-            tasten["PLAY"] = ("–", licht.MATT)
         return tasten, licht.regler_namen(self.app, {i: "Auswahl" for i in licht.freie_regler(self.app)})
 
     def zeichnen(self, s):
         W, H = s.get_size()
         s.fill(g.BG)
-        g.text_zeigen(s, "Einstellungen", int(H * 0.06), (W / 2, H * 0.07), g.GOLD2, fett=True)
+        g.text_zeigen(s, "Menü", int(H * 0.06), (W / 2, H * 0.07), g.GOLD2, fett=True)
         bw = min(W * 0.8, H * 1.4)
-        self.m.zeichnen(s, (W / 2 - bw / 2, H * 0.13, bw, H * 0.78), int(H * 0.032), mit_pfeilen=True)
-        g.text_zeigen(s, f"◀ ▶ ändern  ·  ✓ öffnen  ·  Bard Hero {VERSION}", int(H * 0.028), (W / 2, H * 0.96), g.TX2)
+        self.m.zeichnen(s, (W / 2 - bw / 2, H * 0.13, bw, H * 0.78), int(H * 0.034), mit_pfeilen=True)
+        g.text_zeigen(s, f"◀ ▶ ändern  ·  ✓ öffnen  ·  MENU / BACK = zu  ·  Bard Hero {VERSION}", int(H * 0.028),
+                      (W / 2, H * 0.96), g.TX2)
 
 
 class Kalibrieren(Szene):
     """Klicks im Takt – im Takt mitdrücken. Aus dem Mittel wird die Verzögerung."""
+
+    def fang(self):
+        return True
 
     def betreten(self):
         self.bpm = 100
@@ -1581,7 +1833,7 @@ class Kalibrieren(Szene):
         if self.fertig_t or nav == "zurueck":
             if nav in ("ok", "zurueck") or self.fertig_t and time.monotonic() - self.fertig_t > 1:
                 self.app.ton.cmd(cmd="stop")
-                return self.app.wechsel(Einstellungen(self.app, 4))
+                return self.app.wechsel(Einstellungen(self.app, "kalib"))
             return
         if self.gestartet and (ev[0] == "an" or (ev[0] == "taste" and ev[4])):
             t = self.app.ton.liedzeit(ev[3])
@@ -1628,6 +1880,10 @@ class Anlernen(Szene):
         self.seit = 0.0
         self.menue_bauen()
 
+    def fang(self):
+        """Beim Anlernen zählt jede Taste (auch F1–F4 und PLAY der Zynthian-Tasten) – nur nicht im Form-Menü."""
+        return self.schritt != "form"
+
     def menue_bauen(self):
         vorschlag = self.app.form_vorschlag(self.geraet) if self.geraet else "keytar"
         wahl = next((i for i, (k, _) in enumerate(FORM_WAHL) if k == vorschlag), 0)
@@ -1636,7 +1892,7 @@ class Anlernen(Szene):
     def raus(self):
         z = self.zurueck
         if z is None:
-            return self.app.wechsel(Einstellungen(self.app, 6 + self.nr))
+            return self.app.wechsel(Einstellungen(self.app, f"anlernen{self.nr}"))
         if hasattr(z, "baue_menue"):
             z.baue_menue()
         self.app.wechsel(z, neu=False)
@@ -1762,7 +2018,9 @@ class Anlernen(Szene):
 
 
 class MidiTest(Szene):
-    """MIDI prüfen: welche Quellen gefunden wurden, was ankommt (Gerät, Kanal, Note) – und den Kanal festlegen."""
+    """MIDI prüfen: welche Quellen gefunden wurden, was ankommt (Gerät, Kanal, Note) – und den Kanal festlegen.
+    Fenster-Taste CTRL („Prüfen“)."""
+    fenster_taste = "CTRL"
 
     def __init__(self, app, zurueck):
         super().__init__(app)
@@ -1792,6 +2050,9 @@ class MidiTest(Szene):
             return self.raus()
         if nav in ("links", "rechts") or (isinstance(nav, tuple) and nav[0] == "dreh"):
             d = -1 if nav == "links" or (isinstance(nav, tuple) and nav[1] < 0) else 1
+            if zg_midiweg is not None:                 # EIN MIDI-Weg: der Keytar-Kanal gilt in jedem Programm
+                self.app.keytar_kanal_weiter(d)
+                return
             e["midi_kanal"] = (e["midi_kanal"] + d) % 17
             self.app.kanal_setzen()
             self.app.speichern()
@@ -1801,7 +2062,14 @@ class MidiTest(Szene):
     def uebernehmen(self):
         k = self.letzter_kanal()
         if k is None:
+            if zg_midiweg is not None:                 # noch nichts gesehen: der nächste Ton legt den Kanal fest
+                return self.app.keytar_erkennen()
             self.app.meldung("Erst eine Taste am Controller drücken")
+            return
+        if zg_midiweg is not None:
+            self.app.keytar_kanal_setzen(k + 1)
+            self.app.sfx("ok")
+            self.app.meldung(f"Keytar-Kanal: {k + 1} (gilt in jedem Programm)")
             return
         self.app.e["midi_kanal"] = k + 1
         self.app.kanal_setzen()
@@ -1815,7 +2083,7 @@ class MidiTest(Szene):
         self.app.wechsel(self.zurueck, neu=False)
 
     def tipp(self, pos):
-        W = self.app.groesse[0]
+        W = self.app.flaeche[0]
         if pos[0] < W / 3:
             self.raus()
         elif pos[0] > W * 2 / 3:
@@ -1872,173 +2140,10 @@ class MidiTest(Szene):
         if k is not None:
             g.text_zeigen(s, f"Dein Controller sendet auf Kanal {k + 1}", int(H * 0.05), (W / 2, H * 0.74), g.ORANGE,
                           fett=True)
-        e = self.app.e
-        g.text_zeigen(s, "MIDI-Eingang: " + ("alle Kanäle" if not e["midi_kanal"] else f"nur Kanal {e['midi_kanal']}"),
-                      int(H * 0.038), (W / 2, H * 0.82), g.CHAMP)
+        g.text_zeigen(s, ("Keytar-Kanal (MIDI-Weg): " if zg_midiweg is not None else "MIDI-Eingang: ")
+                      + self.app.keytar_kanal_text(), int(H * 0.038), (W / 2, H * 0.82), g.CHAMP)
         g.text_zeigen(s, "◀ ▶ Kanal wählen  ·  ✓ (SEL/Enter) = zuletzt gesehenen Kanal festlegen  ·  BACK zurück",
                       int(H * 0.028), (W / 2, H * 0.92), g.TX2)
-
-
-class Updates(Szene):
-    """Nach Updates suchen, laden, installieren – und alte Dateien aufräumen. Ein schon geladenes, aber nicht
-    installiertes Update (Installation abgebrochen) wird erkannt und ohne neues Herunterladen fortgesetzt."""
-
-    def __init__(self, app, zurueck):
-        super().__init__(app)
-        self.zurueck = zurueck
-        self.info = None
-        self.bestand = None
-        self.sucht = False
-        self.neustart_ab = 0
-        self.bauen()
-
-    def betreten(self):
-        self.suchen()
-
-    def suchen(self):
-        if self.sucht:
-            return
-        self.sucht = True
-
-        def lauf():
-            info = akt.pruefen()
-            self.app.update_info = info
-            self.bestand = akt.bestand(info.get("neueste"), [x["id"] for x in self.app.lieder])
-            self.app.update_bestand = self.bestand
-            self.info = info
-            self.sucht = False
-            self.bauen()
-        __import__("threading").Thread(target=lauf, daemon=True).start()
-        self.bauen()
-
-    def bauen(self, wahl=None):
-        e = self.app.e
-        eintraege = [("suchen", "Jetzt nach Updates suchen", None)]
-        b = self.bestand
-        info = self.info
-        if b and b["bereit"]:
-            eintraege.insert(0, ("fortsetzen", f"Installation fortsetzen (Version {b['bereit'][1]})", None))
-        elif info and info.get("verfuegbar"):
-            eintraege.insert(0, ("installieren", f"Version {info['neueste']} laden und installieren", None))
-        if b and b["weg"]:
-            eintraege.append(("aufraeumen", f"Aufräumen ({akt.groesse_text(sum(x[1] for x in b['weg']))} frei machen)",
-                              None))
-        eintraege += [("auto", "Automatisch suchen", "an" if e["update_check"] else "aus"),
-                      ("kanal", "Update-Kanal", "Stabil" if e["update_kanal"] == "stabil" else "Test (immer das Neueste)"),
-                      ("zurueck", "Zurück", None)]
-        alt = getattr(self, "m", None)
-        self.m = Menue(eintraege, 0 if wahl is None and alt is None else min(alt.wahl if alt else 0, len(eintraege) - 1))
-
-    def ereignis(self, ev, nav):
-        if self.app.updater.stand["aktiv"]:
-            return
-        if nav == "zurueck":
-            return self.raus()
-        self.m.nav(nav)
-        if nav in ("links", "rechts") and self.m.key in ("auto", "kanal"):
-            self.waehlen()
-        elif nav == "ok":
-            self.waehlen()
-
-    def tipp(self, pos):
-        if not self.app.updater.stand["aktiv"] and self.m.tipp(pos):
-            self.waehlen()
-
-    def waehlen(self):
-        k = self.m.key
-        e = self.app.e
-        self.app.sfx("ok")
-        if k == "suchen":
-            self.suchen()
-        elif k == "installieren":
-            self.app.updater.starten(self.info["neueste"])
-        elif k == "fortsetzen":
-            self.app.updater.starten(self.bestand["bereit"][1], self.bestand["bereit"][0])
-        elif k == "aufraeumen":
-            frei = akt.aufraeumen(self.bestand["weg"])
-            self.app.meldung(f"Aufgeräumt – {akt.groesse_text(frei)} frei")
-            self.app.lieder_lesen()
-            self.bestand = None
-            self.suchen()
-        elif k == "auto":
-            e["update_check"] = not e["update_check"]
-            self.app.speichern()
-        elif k == "kanal":
-            e["update_kanal"] = "test" if e["update_kanal"] == "stabil" else "stabil"
-            self.app.speichern()
-            self.suchen()
-        elif k == "zurueck":
-            return self.raus()
-        self.bauen()
-
-    def raus(self):
-        z = self.zurueck
-        if hasattr(z, "bauen"):
-            z.bauen(z.m.wahl)
-        if isinstance(z, Titel):
-            return self.app.wechsel(Titel(self.app))
-        self.app.wechsel(z, neu=False)
-
-    def update(self, dt):
-        st = self.app.updater.stand
-        if st["fertig"] and not self.neustart_ab:
-            self.neustart_ab = time.monotonic() + 2.0
-        if self.neustart_ab and time.monotonic() > self.neustart_ab:
-            self.neustart_ab = float("inf")
-            if os.path.exists("/etc/systemd/system/bard-hero.service"):
-                akt.bard_hero_neu_starten()
-            else:
-                self.app.meldung("Installiert – bitte Bard Hero neu starten")
-
-    def zeichnen(self, s):
-        W, H = s.get_size()
-        s.fill(g.BG)
-        g.text_zeigen(s, "Updates", int(H * 0.06), (W / 2, H * 0.07), g.GOLD2, fett=True)
-        x = W * 0.05
-        y = H * 0.16
-        gr = int(H * 0.034)
-        info = self.info
-        g.text_zeigen(s, f"Installiert: Version {VERSION}", gr, (x, y), g.CHAMP, "links")
-        y += H * 0.05
-        if self.sucht and not info:
-            g.text_zeigen(s, "Suche nach Updates …", gr, (x, y), g.GLUT, "links")
-        elif info and info.get("fehler"):
-            g.text_zeigen(s, info["fehler"], gr, (x, y), g.ROT, "links")
-        elif info:
-            neu = info["neueste"]
-            text = f"Neueste ({'Stabil' if info['zweig'] == 'stabil' else 'Test'}): Version {neu}"
-            text += " – Update verfügbar!" if info["verfuegbar"] else " – du bist aktuell"
-            g.text_zeigen(s, text, gr, (x, y), g.ORANGE if info["verfuegbar"] else g.GRUEN, "links")
-        y += H * 0.05
-        b = self.bestand
-        if b and b["bereit"]:
-            g.text_zeigen(s, f"Version {b['bereit'][1]} ist schon heruntergeladen – die Installation wurde abgebrochen.",
-                          int(H * 0.03), (x, y), g.GOLD2, "links")
-            y += H * 0.045
-        if b and b["weg"]:
-            g.text_zeigen(s, f"Kann weg ({akt.groesse_text(sum(w[1] for w in b['weg']))}):", int(H * 0.03), (x, y),
-                          g.TX2, "links")
-            y += H * 0.04
-            for p, gr_, grund in b["weg"][:3]:
-                g.text_zeigen(s, f"· {os.path.basename(p.rstrip('/'))} – {grund}"[:70], int(H * 0.027), (x, y), g.TX2,
-                              "links")
-                y += H * 0.036
-        elif b is not None:
-            g.text_zeigen(s, "Nichts aufzuräumen – alles sauber.", int(H * 0.03), (x, y), g.TX2, "links")
-            y += H * 0.04
-        st = self.app.updater.stand
-        if st["aktiv"] or st["fertig"] or st["fehler"]:
-            bw = W * 0.9
-            yy = H * 0.62
-            g.rrect(s, (40, 30, 22), (W * 0.05, yy, bw, H * 0.05), 10)
-            g.rrect(s, g.GLUT if not st["fehler"] else g.ROT, (W * 0.05, yy, max(10, bw * st["anteil"]), H * 0.05), 10)
-            phase = {"laden": "Herunterladen", "installieren": "Installieren"}.get(st["phase"], "")
-            text = st["fehler"] or f"{phase}: {st['text']}"
-            g.text_zeigen(s, text[:90], int(H * 0.032), (W / 2, yy + H * 0.1), g.ROT if st["fehler"] else g.CHAMP)
-            return
-        bw = min(W * 0.8, H * 1.4)
-        self.m.zeichnen(s, (W / 2 - bw / 2, max(y + H * 0.02, H * 0.42), bw, H * 0.5), int(H * 0.032),
-                        mit_pfeilen=True)
 
 
 class System(Szene):
@@ -2076,6 +2181,15 @@ class System(Szene):
 # ---------------------------------------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------------------------------------
+FENSTER = {"ZS3": "Spielen", "MIXER": "Ton", "CTRL": "Prüfen", "PAD": "MIDI-Weg"}
+SCHNELLGRIFFE = [("master", "Gesamt"), ("musik", "Musik"), ("lead", "Melodie"), ("mic", "Mikrofon")]   # ALT + Regler 1–4
+TON_STILL_S = 15.0           # so lange darf die Ton-Maschine nach dem Start schweigen, bevor „KEIN TON“ rot wird
+
+
+def _log(text):
+    print(time.strftime("%F %T"), "Bard Hero:", text, file=sys.stderr, flush=True)
+
+
 class App:
     def __init__(self):
         self.e = einstellungen_laden()
@@ -2090,20 +2204,46 @@ class App:
         pygame.mouse.set_visible(False)
         self.bildschirm = None
         self.szene = None
+        self.leiste = leiste.Leiste(self)
         self.bild_neu()
         pygame.display.set_caption("Bard Hero")
         self.ton = Ton()
+        self.ton_start = time.monotonic()
         self.eingaben = eingabe.Eingaben()
+        self.weg_nr = None
+        self.weg_geschaut = 0.0
         self.kanal_setzen()
         self.laut_bis = 0.0
         self.laut_speichern_ab = 0.0
-        self.updater = akt.Updater()
+        # Updates: gemeinsamer Updater (sparsam, beachtet die Auftritts-Sperre) – ohne Bibliothek der eigene
+        self.upd_app = None
+        if zg_update is not None:
+            self.upd_app = zg_update.App("bardhero", akt.REPO, HIER, DATEN, "bardhero.py", dienst="bard-hero",
+                                         user_agent="BardHero-Updater")
+            self.updater = zg_update.Updater(self.upd_app, teilweise=True,
+                                             ohne_systemd=bool(os.environ.get("BH_OHNE_SYSTEMD")) or None)
+        else:
+            self.updater = akt.Updater()
         self.update_info = None
         self.update_bestand = None
+        self.upd_sucht = False
+        self.upd_neustart_ab = 0.0
         if self.e.get("update_check", True) and not os.environ.get("BH_KEIN_UPDATE"):
             __import__("threading").Thread(target=self._update_suche, daemon=True).start()
+        self.tasten_gemeinsam = False
+        self.tasten_start = time.monotonic()
         self.tasten_proc = self._tasten_starten()
-        self.licht = licht.Licht(self.eingaben)       # Tastenlicht aus licht.karte() – für Szenen mit Karte
+        self.licht = licht.Licht(self.eingaben, gebuendelt=self.tasten_gemeinsam)
+        # REC: nur 5 s halten startet/stoppt eine Aufnahme (gemeinsame HalteTaste, sonst die eigene mit gleichen Namen)
+        klasse, sek, self.rec_herkunft = haltetaste.waehlen(zg_tasten)
+        self.rec = klasse("REC", sek, self._rec_fertig)
+        self.rec_sek = sek
+        self.aufnahme = aufnahme.Aufnahme(DATEN, _log)
+        self.alt = False
+        self.alt_seit = 0.0
+        self.taps = []
+        self.tap_bpm = 0.0
+        self.check = None
         self.nr = 0
         self.dt = 0.016
         self.szene = None
@@ -2113,6 +2253,7 @@ class App:
         self.lieder_lesen()
         self.laeuft = True
         self.ziel = None
+        _log(f"Version {VERSION} · gemeinsame Bibliothek: {gemeinsam.herkunft()} · REC-Halten: {self.rec_herkunft}")
 
     # ---- Bild ----
     def bild_neu(self):
@@ -2129,8 +2270,21 @@ class App:
             self.bildschirm = pygame.display.set_mode(self.groesse, flags, vsync=1 if flags else 0)
         except Exception:
             self.bildschirm = pygame.display.set_mode(self.groesse, flags)
+        self.leiste.sig = None
         if self.szene is not None:
             self.szene.betreten()
+
+    def im_spiel(self, szene=None):
+        return isinstance(szene or self.szene, Spiel)
+
+    def leiste_hoehe(self, szene=None):
+        return self.leiste.hoehe(schmal=self.im_spiel(szene))
+
+    @property
+    def flaeche(self):
+        """Größe der Fläche unter der „Was spielt gerade“-Leiste (für die Szenen)."""
+        W, H = self.groesse
+        return (W, H - self.leiste_hoehe())
 
     # ---- Lieder ----
     def lieder_lesen(self):
@@ -2198,15 +2352,37 @@ class App:
         except OSError:
             pass
 
-    # ---- Helfer ----
-    def _tasten_starten(self):
+    # ---- Tasten-Helfer: der gemeinsame (python3 -m zyngemeinsam.tasten), Rückfall auf den eigenen tasten.py ----
+    def _tasten_starten(self, eigener=False):
         if os.environ.get("BH_KEINE_TASTEN") or not os.path.exists("/zynthian"):
             return None
         py = "/zynthian/venv/bin/python3" if os.path.exists("/zynthian/venv/bin/python3") else "/usr/bin/python3"
+        self.tasten_start = time.monotonic()
+        if not eigener and gemeinsam.wurzel():
+            try:
+                env = dict(os.environ, PYTHONPATH=gemeinsam.wurzel())
+                p = subprocess.Popen([py, "-m", "zyngemeinsam.tasten", "--app", eingabe.SPIEL, "--led", eingabe.TASTEN_SOCK,
+                                      "--name", "bardhero", "--dienst", "bard-hero"], env=env)
+                self.tasten_gemeinsam = True
+                return p
+            except OSError as e:
+                _log(f"gemeinsamer Tasten-Helfer startet nicht ({e}) – nehme den eigenen")
+        self.tasten_gemeinsam = False
         try:
             return subprocess.Popen([py, os.path.join(HIER, "tasten.py")])
         except OSError:
             return None
+
+    def _tasten_pruefen(self):
+        """Ist der gemeinsame Helfer in den ersten Sekunden gleich wieder ausgestiegen → der eigene übernimmt."""
+        p = self.tasten_proc
+        if p is None or not self.tasten_gemeinsam or time.monotonic() - self.tasten_start > 8:
+            return
+        if p.poll() is not None:
+            _log(f"gemeinsamer Tasten-Helfer beendet (Code {p.returncode}) – nehme den eigenen")
+            self.tasten_proc = self._tasten_starten(eigener=True)
+            if self.licht.zg is not None:
+                self.licht.zg.gebuendelt = False
 
     def neue_nr(self):
         self.nr += 1
@@ -2234,24 +2410,128 @@ class App:
             return "Touch"
         return self.eingaben.geraete.get(geraet, geraet.split(":")[1].replace("_", " "))
 
+    # ---- Updates (flache Zeilen im Menü, kein eigenes Fenster) ----
+    def upd_pruefen_fn(self):
+        if self.upd_app is not None:
+            return zg_update.pruefen(self.upd_app)
+        return akt.pruefen()
+
+    def upd_bestand_fn(self, neueste):
+        ids = [x["id"] for x in self.lieder]
+        if self.upd_app is not None:
+            b = zg_update.bestand(self.upd_app, neueste)
+            b["weg"] += akt.lieder_reste(ids)
+            return b
+        return akt.bestand(neueste, ids)
+
+    def update_suchen(self):
+        """Im Hintergrund nach Updates suchen (nie im Auftritts-Modus). Kehrt sofort zurück."""
+        if self.upd_sucht:
+            return
+        g_, grund = updates_gesperrt()
+        if g_:
+            self.update_info = {"gesperrt": grund, "verfuegbar": False}
+            return
+        self.upd_sucht = True
+
+        def lauf():
+            try:
+                info = self.upd_pruefen_fn()
+                self.update_info = info
+                self.update_bestand = self.upd_bestand_fn(info.get("neueste"))
+            except Exception as e:
+                self.update_info = {"fehler": f"Update-Suche: {e}", "verfuegbar": False}
+            finally:
+                self.upd_sucht = False
+        __import__("threading").Thread(target=lauf, daemon=True, name="update-suche").start()
+
     def _update_suche(self):
         time.sleep(20)                       # erst wenn WLAN und Spiel sicher laufen
         while self.laeuft:
-            if self.e.get("update_check", True) and not auftritt_an():
-                info = akt.pruefen()
-                self.update_info = info
-                try:
-                    self.update_bestand = akt.bestand(info.get("neueste"), [x["id"] for x in self.lieder])
-                except Exception:
-                    pass
+            if self.e.get("update_check", True) and not updates_gesperrt()[0] and not dauertest_laeuft():
+                self.update_suchen()
             for _ in range(6 * 3600 // 5):
                 if not self.laeuft:
                     return
                 time.sleep(5)
 
+    def update_zeilen(self):
+        """Die Zeilen unter „Update · Version …“ im Menü."""
+        e = self.e
+        g_, grund = updates_gesperrt()
+        if g_:
+            return [("upd_gesperrt", "Updates sind gesperrt", grund or "Auftritts-Modus")]
+        z = []
+        st = self.updater.stand
+        i, b = self.update_info or {}, self.update_bestand
+        if st["aktiv"]:
+            phase = {"laden": "Lädt", "installieren": "Installiert"}.get(st["phase"], "Update")
+            return [("upd_laeuft", f"{phase}: {st['text'] or '…'}"[:48], f"{st['anteil'] * 100:.0f} %")]
+        if st.get("fehler"):
+            z.append(("upd_fehler", "Update ging nicht", str(st["fehler"])[:44]))
+        if st.get("fertig"):
+            z.append(("upd_fertig", "Installiert – Bard Hero startet neu", None))
+        if b and b.get("bereit"):
+            z.append(("upd_fortsetzen", f"Installation fortsetzen (Version {b['bereit'][1]})", None))
+        elif i.get("verfuegbar"):
+            z.append(("upd_installieren", f"Version {i['neueste']} laden und installieren", None))
+        if self.upd_sucht:
+            wert = "sucht …"
+        elif i.get("fehler"):
+            wert = i["fehler"][:40]
+        elif i.get("neueste"):
+            wert = f"Version {i['neueste']} ist da" if i.get("verfuegbar") else "du bist aktuell"
+        else:
+            wert = ""
+        z.append(("upd_suchen", "Jetzt nach Updates suchen", wert))
+        if b and b.get("weg"):
+            z.append(("upd_aufraeumen", "Aufräumen", f"{akt.groesse_text(sum(w[1] for w in b['weg']))} frei machen"))
+        z += [("upd_auto", "Automatisch suchen", "an" if e["update_check"] else "aus"),
+              ("upd_kanal", "Update-Kanal", "Stabil" if e["update_kanal"] == "stabil" else "Test (immer das Neueste)")]
+        return z
+
+    def update_signatur(self):
+        st = self.updater.stand
+        return (st["aktiv"], st["phase"], int(st["anteil"] * 20), st.get("fehler"), st.get("fertig"),
+                id(self.update_info), id(self.update_bestand), self.upd_sucht, updates_gesperrt()[0])
+
+    def update_aktion(self, k):
+        e = self.e
+        if dauertest_laeuft():                       # Dauertest: keine Updates
+            return
+        if k in ("upd_suchen", "upd_installieren", "upd_fortsetzen") and updates_gesperrt()[0]:
+            return                                   # Auftritts-Modus / Update-Sperre: nichts suchen, nichts laden
+        if k == "upd_suchen":
+            self.update_suchen()
+        elif k == "upd_installieren" and (self.update_info or {}).get("neueste"):
+            self.updater.starten(self.update_info["neueste"])
+        elif k == "upd_fortsetzen" and self.update_bestand and self.update_bestand.get("bereit"):
+            self.updater.starten(self.update_bestand["bereit"][1], self.update_bestand["bereit"][0])
+        elif k == "upd_aufraeumen" and self.update_bestand:
+            frei = akt.aufraeumen(self.update_bestand["weg"])
+            self.meldung(f"Aufgeräumt – {akt.groesse_text(frei)} frei")
+            self.lieder_lesen()
+            self.update_bestand = None
+            self.update_suchen()
+        elif k == "upd_auto":
+            e["update_check"] = not e["update_check"]
+            self.speichern()
+        elif k == "upd_kanal":
+            e["update_kanal"] = "test" if e["update_kanal"] == "stabil" else "stabil"
+            self.speichern()
+            self.update_suchen()
+
+    def update_los(self):
+        """Aus dem Titelmenü: gleich laden und installieren (oder fortsetzen)."""
+        b = self.update_bestand
+        if b and b.get("bereit"):
+            self.update_aktion("upd_fortsetzen")
+        else:
+            self.update_aktion("upd_installieren")
+
     def update_hinweis(self):
         """Text für den Eintrag im Titelmenü (oder None)."""
-        if auftritt_an():
+        if updates_gesperrt()[0]:
             return None
         b = self.update_bestand
         if self.updater.stand["aktiv"]:
@@ -2263,11 +2543,45 @@ class App:
             return f"⬆ Update auf Version {i['neueste']}"
         return None
 
+    def _update_schritt(self):
+        st = self.updater.stand
+        if st.get("fertig") and not self.upd_neustart_ab:
+            self.upd_neustart_ab = time.monotonic() + 2.0
+        if self.upd_neustart_ab and time.monotonic() > self.upd_neustart_ab:
+            self.upd_neustart_ab = float("inf")
+            if os.path.exists("/etc/systemd/system/bard-hero.service"):
+                if self.upd_app is not None:
+                    zg_update.neu_starten(self.upd_app)
+                else:
+                    akt.bard_hero_neu_starten()
+            else:
+                self.meldung("Installiert – bitte Bard Hero neu starten")
+
+    def update_zeigen(self, s):
+        """Fortschritt unten im Bild, solange ein Update läuft (die Musik spielt weiter)."""
+        st = self.updater.stand
+        if not (st["aktiv"] or st.get("fertig")):
+            return
+        W, H = self.groesse
+        r = pygame.Rect(W * 0.2, H * 0.9, W * 0.6, H * 0.06)
+        g.rrect(s, (24, 17, 12), r, 10)
+        g.rrect(s, g.GLUT, (r.x, r.y, max(10, r.w * st["anteil"]), r.h), 10)
+        g.rrect(s, g.GOLD, r, 10, 2)
+        phase = {"laden": "Update lädt", "installieren": "Update installiert"}.get(st["phase"], "Update")
+        g.text_zeigen(s, f"{phase}: {st['text']}"[:70] if not st.get("fertig") else st["text"], int(H * 0.03), r.center,
+                      g.CHAMP)
+
+    # ---- Lautstärke und Schnellgriffe ----
     def lautstaerke(self, d):
         """Gesamtlautstärke (Drehregler 1 oder +/-) – wirkt sofort, überall, auch im Spiel."""
+        self.pegel_aendern("master", d)
+
+    def pegel_aendern(self, k, d):
         p = self.e["pegel"]
-        p["master"] = round(max(0.0, min(1.5, p["master"] + d)), 2)
-        self.ton.cmd(cmd="pegel", master=p["master"])
+        grenze = 1.5 if k in ("master", "musik", "lead", "bass", "mic") else 1.0
+        p[k] = round(max(0.0, min(grenze, p[k] + d)), 2)
+        self.ton.cmd(cmd="pegel", **p)
+        self.laut_was = k
         self.laut_bis = time.monotonic() + 1.5
         self.laut_speichern_ab = time.monotonic() + 1.5
 
@@ -2275,21 +2589,88 @@ class App:
         if time.monotonic() > self.laut_bis:
             return
         W, H = self.groesse
+        k = getattr(self, "laut_was", "master")
+        name = {"master": "Lautstärke"}.get(k, dict(SCHNELLGRIFFE).get(k, k))
         r = pygame.Rect(0, 0, W * 0.42, H * 0.1)
-        r.midtop = (W / 2, H * 0.04)
+        r.midtop = (W / 2, self.leiste_hoehe() + H * 0.02)
         g.rrect(s, (24, 17, 12), r, 14)
         g.rrect(s, g.GOLD, r, 14, 2)
-        v = self.e["pegel"]["master"]
-        g.text_zeigen(s, "Lautstärke", int(H * 0.03), (r.x + H * 0.03, r.centery), g.CHAMP, "links")
+        v = self.e["pegel"][k]
+        g.text_zeigen(s, name, int(H * 0.03), (r.x + H * 0.03, r.centery), g.CHAMP, "links")
         bx, bw = r.x + r.w * 0.38, r.w * 0.44
         pygame.draw.rect(s, (50, 38, 28), (bx, r.centery - H * 0.012, bw, H * 0.024), border_radius=6)
-        pygame.draw.rect(s, g.ORANGE if v > 1 else g.GLUT, (bx, r.centery - H * 0.012, bw * v / 1.5, H * 0.024),
+        pygame.draw.rect(s, g.ORANGE if v > 1 else g.GLUT, (bx, r.centery - H * 0.012, bw * min(1.0, v / 1.5), H * 0.024),
                          border_radius=6)
         g.text_zeigen(s, f"{v * 100:.0f} %", int(H * 0.03), (r.right - H * 0.025, r.centery), g.GOLD2, "rechts")
 
+    # ---- MIDI-Weg: Keytar-Kanal (gilt in jedem Programm) ----
     def kanal_setzen(self):
-        k = int(self.e.get("midi_kanal") or 0)
+        if zg_midiweg is not None:
+            try:
+                k = int(zg_midiweg.eingang_kanal("keytar") or 0)
+            except Exception:
+                k = 0
+        else:
+            k = int(self.e.get("midi_kanal") or 0)
         self.eingaben.kanal = None if k == 0 else k - 1
+
+    def midiweg_neu(self):
+        """Der MIDI-Weg hat sich geändert (hier oder in einem anderen Programm) → beim nächsten Bild neu lesen."""
+        self.weg_nr = None
+        self.weg_geschaut = 0.0
+
+    def _midiweg_schritt(self):
+        if zg_midiweg is None:
+            return
+        try:
+            zg_midiweg.aktivitaet_schreiben(app="Bard Hero")          # höchstens 1×/s wirksam
+        except Exception:
+            pass
+        jetzt = time.monotonic()
+        if jetzt - self.weg_geschaut < 1.0:
+            return
+        self.weg_geschaut = jetzt
+        n = zg_midiweg.stand_nr()
+        if n != self.weg_nr:
+            self.weg_nr = n
+            self.kanal_setzen()
+
+    def keytar_quelle(self):
+        try:
+            d = zg_midiweg.lesen()
+            return next((q for q in d["quellen"] if q["id"] == "keytar"), None)
+        except Exception:
+            return None
+
+    def keytar_kanal_text(self):
+        if zg_midiweg is None:
+            k = self.e["midi_kanal"]
+            return "alle Kanäle" if not k else f"nur Kanal {k}"
+        q = self.keytar_quelle()
+        return zg_midiweg.kanal_text_quelle(q) if q else "alle Kanäle"
+
+    def keytar_kanal_weiter(self, d):
+        if dauertest_laeuft():
+            return
+        wert = zg_midiweg.weiter("quelle:keytar:kanal", d)
+        self.meldung(f"Keytar-Kanal: {wert}", 2)
+        self.midiweg_neu()
+        self.sfx("menue")
+
+    def keytar_kanal_setzen(self, kanal):
+        def f(d):
+            for q in d["quellen"]:
+                if q["id"] == "keytar":
+                    q["kanal"], q["erkennen"], q["erkannt"] = int(kanal), False, True
+            return d
+        zg_midiweg.aendern(f)
+        self.midiweg_neu()
+        self.kanal_setzen()
+
+    def keytar_erkennen(self):
+        zg_midiweg.erkennen("keytar")
+        self.sfx("ok")
+        self.meldung("Keytar: der nächste Ton legt den Kanal fest", 4)
 
     def pad_name(self, geraet):
         if geraet and geraet.startswith("pad"):
@@ -2370,12 +2751,147 @@ class App:
         speichern(REKORD_DATEI, self.rekorde)
         return sp.punkte > bester and sp.punkte > 0
 
+    # ---- Bühnen-Check ----
+    def buehnen_check(self):
+        if zg_buehne is None:
+            return None
+        if self.check is None:
+            self.check = zg_buehne.BuehnenCheck("Bard Hero", senden=self._check_senden,
+                                                ton_pegel=lambda: leiste.db(self.ton.aus()),
+                                                eingang_pegel=self._eingang_db, protokoll=_log)
+            c = self.check
+            self.eingaben.noten_hoerer = lambda a, m: c.note_gesehen(a, m)
+            self.eingaben.takt_hoerer = c.takt_tick
+        return self.check
+
+    def _check_senden(self, ziel, daten):
+        if ziel != "din":
+            return None                              # Bard Hero hat nur den DIN-Ausgang
+        return self.eingaben.din_senden(daten)
+
+    def _eingang_db(self):
+        if not int(self.e["pegel"].get("mic_kanal", 0)):
+            return None                              # Mikrofon-Eingang aus: nicht messbar
+        return leiste.db(self.ton.mic())
+
+    # ---- feste Tasten der Grund-Karte ----
+    def panik(self):
+        """STOP = alles still (schaltet nie das Gerät aus)."""
+        self.ton.cmd(cmd="vorschau_aus")
+        if isinstance(self.szene, Spiel):
+            self.szene.pausieren()
+        n = 0
+        if zg_midiweg is not None:                   # Streichfett: nur, wenn das Thru an ist (nie ins Leere senden)
+            try:
+                if zg_midiweg.thru("din", "din")["an"]:
+                    for k in range(16):
+                        if self.eingaben.din_senden(bytes([0xB0 | k, 123, 0])):
+                            n += 1
+            except Exception:
+                pass
+        self.meldung("Panik – alles still" + (" (auch der Streichfett)" if n else ""), 2)
+
+    def tap(self):
+        jetzt = time.monotonic()
+        self.taps = [t for t in self.taps if jetzt - t < 2.5][-4:] + [jetzt]
+        if len(self.taps) >= 2:
+            iv = [b - a for a, b in zip(self.taps, self.taps[1:])]
+            self.tap_bpm = 60.0 / (sum(iv) / len(iv))
+            self.meldung(f"Tap: {self.tap_bpm:.0f} BPM", 1.5)
+        else:
+            self.meldung("Tap …", 1)
+
+    def _rec_fertig(self):
+        if dauertest_laeuft():                       # Dauertest: keine Aufnahmen
+            return self.meldung("Im Dauertest keine Aufnahme")
+        self.meldung(self.aufnahme.umschalten(), 4)
+
+    def schnellstart(self):
+        """PLAY außerhalb des Spiels: Start → Solo mit dem gemerkten Spieler, gleich zur Liedauswahl."""
+        if not self.lieder_bereit():
+            return self.meldung("Die Lieder werden noch vorbereitet …")
+        e = self.e["spieler"][0]
+        self.sfx("ok")
+        self.wechsel(Liedwahl(self, "solo", [Spieler(1, e["modus"], e["stufe"], "lead", None, "reihe5", None)]))
+
+    def fenster(self, taste):
+        """PAD · CTRL · MIXER · ZS3 = die vier Fenster; dieselbe Taste nochmal = zweite Seite (PAD: Bühnen-Check)."""
+        sz = self.szene
+        if taste not in self.fenster_namen():
+            return
+        if getattr(sz, "fenster_taste", None) == taste:
+            if taste == "PAD":
+                ziel = seiten.BuehnenCheck(self, sz.zurueck) if isinstance(sz, seiten.MidiWeg) else seiten.MidiWeg(self, sz.zurueck)
+                self.sfx("menue")
+                return self.wechsel(ziel)
+            return                                   # keine zweite Seite: bleibt
+        zurueck = sz
+        if getattr(sz, "zurueck", None) is not None and isinstance(sz, (seiten.MidiWeg, seiten.BuehnenCheck, MidiTest, Pegel)):
+            zurueck = sz.zurueck                     # Fenster stapeln sich nicht
+        if isinstance(zurueck, (Lade, System)) or zurueck is None:
+            zurueck = Titel(self)
+        self.sfx("menue")
+        if taste == "ZS3":
+            if isinstance(zurueck, (Spiel, Liedwahl, Spielerwahl, Ergebnis, Titel)):
+                return self.wechsel(zurueck, neu=not getattr(zurueck, "_betreten", False))
+            return self.wechsel(Titel(self))
+        if taste == "MIXER":
+            return self.wechsel(Pegel(self, zurueck))
+        if taste == "CTRL":
+            return self.wechsel(MidiTest(self, zurueck))
+        if taste == "PAD":
+            return self.wechsel(seiten.MidiWeg(self, zurueck))
+
+    def fenster_namen(self):
+        f = dict(FENSTER)
+        if zg_midiweg is None:
+            f.pop("PAD")                             # MIDI-Weg und Bühnen-Check gibt es nur mit der Bibliothek
+        return f
+
+    def fang(self):
+        f = getattr(self.szene, "fang", None)
+        return bool(f and f())
+
+    # ---- EINE Quelle für LEDs und Tastenkarte ----
+    def karte(self):
+        """→ ({TASTE: (Beschriftung, Farbe)}, [vier Regler]) – Grund-Karte + was die Szene dazu sagt."""
+        sz = self.szene
+        fang = self.fang()
+        f = getattr(sz, "karte", None)
+        if f is not None:
+            eigene, regler = f()
+            eigene = dict(eigene)
+            for t in ("UP", "DOWN", "LEFT", "RIGHT", "SEL"):
+                eigene.setdefault(t, None)           # Taste ohne Funktion in dieser Szene = aus
+        else:
+            eigene, regler = {}, licht.regler_namen(self, {i: "Auswahl" for i in licht.freie_regler(self)})
+        for t in ("F1", "F2", "F3", "F4"):
+            eigene.setdefault(t, None)               # Halte-Effekte hat Bard Hero (noch) nicht: aus
+        ausnahmen = {}
+        if "PLAY" in eigene:
+            ausnahmen["PLAY"] = "im Spiel = Saite" if fang else "hier: " + str((eigene["PLAY"] or ("aus",))[0])
+        if fang and not isinstance(sz, Spiel):       # Anlernen / Gerät wählen: jede Taste zählt
+            for t in eingabe.ZYN_SPUREN:
+                eigene.setdefault(t, ("Taste", licht.GOLD))
+            ausnahmen["PLAY"] = "Gerät anmelden / anlernen"
+        # REC (5 s halten): die Grund-Karte färbt sie aus zustand["rec_halte"] – füllt sich matt → hellrot, blinkt beim
+        # Auslösen, pulsiert während der Aufnahme. Nur eine ältere Bibliothek ohne HalteTaste braucht das hier selbst.
+        if zg_tasten is not None and not getattr(zg_tasten, "HAT_HALTETASTE", False):
+            eigene["REC"] = ("5 s halten: Aufnahme an/aus", haltetaste.rec_led(self.aufnahme.laeuft, self.rec))
+            ausnahmen["REC"] = "ältere Bibliothek: REC-Halten aus Bard Hero"
+        if self.alt:
+            regler = [n for _, n in SCHNELLGRIFFE]
+            eigene["ALT"] = ("Schnellgriffe", licht.WARMWEISS)
+        zustand = {"spielt": self.ton.spielt(), "aufnahme": self.aufnahme.laeuft, "alt": self.alt, "rec_halte": self.rec}
+        fenster = {} if fang else self.fenster_namen()
+        k = licht.karte_erben(eigene, fenster=fenster, aktiv=getattr(sz, "fenster_taste", None), zustand=zustand,
+                              ausnahmen=ausnahmen)
+        return k, list(regler)
+
     def wechsel(self, szene, neu=True):
         # Dauertest: es wird wahllos gedrückt – nichts öffnen, was das Programm verlässt oder Einstellungen ändert.
-        # Auftritts-Modus: keine Updates.
-        if (dauertest_laeuft() and isinstance(szene, (System, Updates, Einstellungen, netzwahl.WlanListe,
-                                                       netzwahl.Zeichenwahl, bluetoothwahl.BluetoothListe))) \
-                or (auftritt_an() and isinstance(szene, Updates)):
+        if dauertest_laeuft() and isinstance(szene, (System, Einstellungen, netzwahl.WlanListe, netzwahl.Zeichenwahl,
+                                                      bluetoothwahl.BluetoothListe)):
             return
         self.szene = szene
         if neu or not getattr(szene, "_betreten", False):
@@ -2383,7 +2899,7 @@ class App:
             szene._betreten = True
 
     def dauertest_sperrt(self):
-        """Im Dauertest kein WLAN und kein Bluetooth wechseln (Netz- und Ton-Einstellungen sind tabu)."""
+        """Im Dauertest kein WLAN, kein Bluetooth, keine MIDI-Einstellungen."""
         return dauertest_laeuft()
 
     def auftritt_an(self):
@@ -2405,12 +2921,76 @@ class App:
             self.schritt()
         self.aufraeumen()
 
+    def _zyn_taste(self, ev):
+        """Feste Tasten der Grund-Karte (und Fenster) – True = erledigt, nicht an die Szene."""
+        name, an = ev[2], bool(ev[4])
+        if name == "REC":                               # nur 5 s halten startet/stoppt eine Aufnahme
+            if an:
+                self.rec.druck()
+            else:
+                self.rec.los()
+            return True
+        if an:
+            self.rec.andere_taste()                     # eine andere Taste bricht das REC-Halten ab
+        if name == "ALT":
+            self.alt = an
+            self.alt_seit = time.monotonic()
+            return True
+        fang = self.fang()
+        if name == "STOP":
+            if an:
+                self.panik()
+            return True
+        if name == "TEMPO":
+            if an:
+                self.tap()
+            return True
+        if name in FENSTER:
+            if an and not fang:
+                self.fenster(name)
+            return True
+        if name == "PLAY" and not fang:
+            if an:
+                f = getattr(self.szene, "play", None)
+                if f is not None:
+                    f()
+                elif not isinstance(self.szene, (Lade, System)):
+                    self.schnellstart()
+            return True
+        if name == "MENU" and not fang and not isinstance(self.szene, (Spiel, Einstellungen)):
+            if an and not isinstance(self.szene, Lade):
+                self.sfx("ok")
+                self.wechsel(Einstellungen(self))
+            return True
+        return False
+
+    def _melden(self):
+        """Was nur Bard Hero weiß, an die Leiste (und „spielt gerade“ an alle Programme)."""
+        sz = self.szene
+        spielt = self.ton.spielt()
+        lied = getattr(sz, "lied", None)
+        if lied is None and isinstance(sz, Liedwahl) and self.lieder:
+            lied = self.lieder[sz.wahl % len(self.lieder)]
+        L = self.leiste
+        L.melden("spielt", spielt)
+        L.melden("tempo", float(lied["bpm"]) if lied else (round(self.tap_bpm) or None))
+        L.melden("tonart", lied["tonart"] if lied else None)
+        L.melden("pegel", leiste.pegel_aus_amplitude(self.ton.aus()))
+        still = not self.ton.bereit and time.monotonic() - self.ton_start > TON_STILL_S
+        L.melden("ton", not still)
+        if self.eingaben.clock_zeit:
+            L.melden("clock", self.eingaben.clock_zeit)
+        if spielt and isinstance(sz, Spiel) and zg_auftritt is not None:
+            zg_auftritt.spielt_melden()
+
     def schritt(self, dt=None):
         self.dt = dt if dt is not None else min(0.1, self.uhr.tick(self.e["fps"]) / 1000.0)
         self.ton.lesen()
         if self.render["proc"] is None and self.ton.bereit and time.monotonic() > self.start_render_ab:
             self.render_starten()
         self.render_lesen()
+        self._tasten_pruefen()
+        lh = self.leiste_hoehe()
         # pygame-Ereignisse
         jetzt = time.monotonic()
         for ev in pygame.event.get():
@@ -2432,7 +3012,8 @@ class App:
                 self.pads = [pygame.joystick.Joystick(i) for i in range(pygame.joystick.get_count())]
             elif ev.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
                 pos = ev.pos if ev.type == pygame.MOUSEBUTTONDOWN else (ev.x * self.groesse[0], ev.y * self.groesse[1])
-                self.szene.tipp(pos)
+                if pos[1] >= lh:                          # die Leiste oben nimmt keine Tipps
+                    self.szene.tipp((pos[0], pos[1] - lh))
         din_fehler = getattr(self.eingaben, "din_fehler", "")
         if din_fehler != getattr(self, "din_fehler_gezeigt", ""):
             self.din_fehler_gezeigt = din_fehler
@@ -2441,15 +3022,20 @@ class App:
         for ev in self.eingaben.holen():
             if ev[0] == "taste" and ev[2] == "BACK_LANG":
                 if dauertest_laeuft():          # BACK lange halten beendet den Dauertest
-                    try:
-                        open(DAUERTEST_STOPP, "w").close()
-                    except OSError:
-                        pass
+                    dauertest_stoppen()
                     continue
                 if not isinstance(self.szene, System):
                     if isinstance(self.szene, Spiel):
                         self.szene.pausieren()
                     self.wechsel(System(self, self.szene))
+                continue
+            if ev[0] == "taste" and ev[1] == "zyn" and self._zyn_taste(ev):
+                continue
+            if ev[0] == "dreh":
+                self.rec.andere_taste()                 # ein Regler bricht das REC-Halten auch ab
+            if ev[0] == "dreh" and self.alt:            # ALT + Regler 1–4 = Schnellgriffe (Pegel)
+                if 0 <= ev[2] < len(SCHNELLGRIFFE):
+                    self.pegel_aendern(SCHNELLGRIFFE[ev[2]][0], ev[4] * 0.02)
                 continue
             if ev[0] == "dreh" and ev[2] == self.e.get("laut_regler", 0):
                 self.lautstaerke(ev[4] * 0.02)
@@ -2459,25 +3045,57 @@ class App:
                 continue
             nav = eingabe.navigation(ev)
             self.szene.ereignis(ev, nav)
+        self.rec.tick()
+        m = self.aufnahme.schritt()
+        if m:
+            self.meldung(m, 5)
+        self._update_schritt()
+        self._midiweg_schritt()
+        self._melden()
         self.szene.update(self.dt)
         self.licht.schritt(self)
+        # Zeichnen: Szene in die Fläche unter der Leiste, Leiste oben (nur bei Änderung neu gemalt), dann die Hinweise
         s = self.bildschirm
-        self.szene.zeichnen(s)
+        W, H = self.groesse
+        lh = self.leiste_hoehe()
+        self.leiste.schritt(schmal=self.im_spiel())
+        flaeche = s.subsurface((0, lh, W, H - lh)) if lh else s
+        self.szene.zeichnen(flaeche)
+        self.leiste.zeichnen(s)
         self.laut_zeigen(s)
+        self.rec_zeigen(s)
+        self.update_zeigen(s)
+        if self.alt and time.monotonic() - self.alt_seit > 0.22:
+            k, regler = self.karte()
+            seiten.tastenkarte(s, k, regler, "ALT gehalten · Regler 1–4 = Gesamt · Musik · Melodie · Mikrofon")
         if self.laut_speichern_ab and time.monotonic() > self.laut_speichern_ab:
             self.laut_speichern_ab = 0
             self.speichern()
         text, bis = self.meldung_text
         if text and time.monotonic() < bis:
-            W, H = self.groesse
             r = g.text(text, int(H * 0.035)).get_rect(center=(W / 2, H * 0.88))
             g.rrect(s, (40, 26, 12), r.inflate(H * 0.06, H * 0.03), 12)
             g.text_zeigen(s, text, int(H * 0.035), r.center, g.GOLD2)
         pygame.display.flip()
 
+    def rec_zeigen(self, s):
+        """REC gehalten: „weiter halten → Aufnahme starten/stoppen (n s)“ mit Balken."""
+        if not self.rec.zeigt():                        # erst nach dem Vorlauf – ein Antippen zeigt nichts
+            return
+        W, H = self.groesse
+        p = self.rec.fortschritt()
+        r = pygame.Rect(0, 0, W * 0.56, H * 0.1)
+        r.midtop = (W / 2, self.leiste_hoehe() + H * 0.14)
+        g.rrect(s, (30, 12, 10), r, 14)
+        g.rrect(s, g.misch((90, 20, 20), g.ROT, p), (r.x, r.y, max(14, r.w * p), r.h), 14)
+        g.rrect(s, g.ROT, r, 14, 2)
+        g.text_zeigen(s, self.rec.text(self.aufnahme.laeuft), int(H * 0.034), r.center, g.CHAMP, fett=True)
+
     def aufraeumen(self):
         self.ton.cmd(cmd="stop")
         self.ton.ende()
+        if self.aufnahme.laeuft:
+            self.aufnahme.stoppen("Bard Hero beendet")
         p = self.render["proc"]
         if p is not None and p.poll() is None:
             try:
@@ -2485,9 +3103,10 @@ class App:
                 os.killpg(p.pid, signal.SIGTERM)
             except OSError:
                 pass
+        self.licht.stand = None
+        self.licht.karte({})                    # alle Tasten aus – über denselben Weg wie die Karte
         if self.tasten_proc is not None:
             self.tasten_proc.terminate()
-        self.eingaben.leds_alle((0, 0, 0))
         self.eingaben.ende()
         pygame.quit()
         if self.ziel in ("zynthian", "aus", "neustart") and os.path.exists(BEFEHL):

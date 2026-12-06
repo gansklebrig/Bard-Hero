@@ -7,6 +7,8 @@ Geprüft wird:
   4. zyngemeinsam vorhanden (API_VERSION >= 1) → dessen din_baud_einstellen wird benutzt; API 0 → eingebaut
   5. ein anderes Programm hält die Buchse (/proc-Attrappe) → Bard Hero öffnet sie nicht
   6. Ende-zu-Ende: Note über die pty → Ereignis kommt an
+  7. gemeinsame Bibliothek API 2 (Ersatzkopie): EIN Leser über midi.DinLeser – Note kommt an, Lämpchen im MIDI-Weg,
+     Clock für die Leiste, belegte Buchse wird nicht geöffnet
 
 Aufruf:  python3 tests/din_test.py
 """
@@ -27,6 +29,8 @@ TMP = tempfile.mkdtemp(prefix="bh-din-")
 os.environ["BH_SPIEL_SOCK"] = os.path.join(TMP, "spiel.sock")
 os.environ["BH_TASTEN_SOCK"] = os.path.join(TMP, "tasten.sock")
 os.environ["BH_OHNE_ZYNGEMEINSAM"] = "1"
+os.environ["BH_ZG_ERSATZ"] = os.path.join(TMP, "keine-ersatzkopie")     # 1.–6.: der eigene Weg bzw. eine alte API
+os.environ["ZG_ZIEL"] = os.path.join(TMP, "keine-installierte")
 sys.path.insert(0, SPIEL)
 
 fehler = []
@@ -53,6 +57,8 @@ def laden(**umgebung):
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
+    import gemeinsam
+    importlib.reload(gemeinsam)
     import eingabe
     return importlib.reload(eingabe)
 
@@ -240,6 +246,56 @@ with redirect_stderr(io.StringIO()):
     e.ende()
 pruefe([x[0] for x in angekommen] == ["an", "aus"] and angekommen[0][2] == 60, f"pty: Note kommt an ({angekommen})")
 pruefe(e.din_fehler == "", "pty: kein Fehler")
+os.close(m)
+os.close(s)
+
+# ---- 7. gemeinsame Bibliothek (Ersatzkopie, API 2): midi.DinLeser ----
+os.environ.pop("BH_ZG_ERSATZ", None)
+for k in [k for k in sys.modules if k.startswith("zyngemeinsam")]:
+    del sys.modules[k]
+os.environ.update(ZG_DATEN=os.path.join(TMP, "zg"), ZG_MIDI_WEG=os.path.join(TMP, "midi-weg.json"),
+                  ZG_MIDI_AKTIV=os.path.join(TMP, "aktiv.json"), ZG_MIDI_STAND=os.path.join(TMP, "stand.json"),
+                  ZG_BOOT_KONFIG=konfig("dtoverlay=midi-uart0\n"), ZG_ALT_BH=os.path.join(TMP, "bh.json"),
+                  ZS_JSON=os.path.join(TMP, "zs.json"))
+os.makedirs(os.path.join(TMP, "zg"), exist_ok=True)
+ein = laden(BH_OHNE_ZYNGEMEINSAM=None, BH_PROC=os.path.join(TMP, "leer"))
+pruefe(ein.DIN_LESER and ein.zyngemeinsam is not None and ein.zyngemeinsam.API_VERSION >= 2,
+       "Ersatzkopie geladen (API 2) – DIN-Buchse über midi.DinLeser")
+from zyngemeinsam import midiweg  # noqa: E402
+m, s, name = pty()
+with redirect_stderr(io.StringIO()):
+    ein.DIN = name
+    e = ein.Eingaben()
+    e._roh_geraete = lambda: []
+    pruefe(warten(lambda: e.din_leser is not None and e.status.get("MIDI-Buchse", "").startswith("offen"), 8),
+           f"DinLeser: Buchse offen ({e.status.get('MIDI-Buchse')})")
+    os.write(m, bytes([0xF8, 0x91, 64, 90, 0x81, 64, 0]))
+    angekommen = []
+    warten(lambda: angekommen.extend(e.holen()) or any(x[0] == "aus" for x in angekommen))
+    a = midiweg._akt["quellen"].get("din") or {}
+    leser = e.din_leser
+    e.ende()
+pruefe([x[0] for x in angekommen] == ["an", "aus"] and angekommen[0][2] == 64, f"DinLeser: Note kommt an ({angekommen})")
+pruefe(a.get("note") == 64 and a.get("kanal") == 2, f"DinLeser: Lämpchen im MIDI-Weg (Note, Kanal) ({a})")
+pruefe(e.clock_zeit > 0, "DinLeser: Clock für die Leiste gemerkt")
+pruefe(leser.fd is None, "DinLeser: beim Beenden geschlossen")
+os.close(m)
+os.close(s)
+# belegte Buchse: der DinLeser wartet und öffnet nicht (nie zwei Leser) – hier hält ein zweiter Prozess sie offen
+import subprocess  # noqa: E402
+m, s, name = pty()
+halter = subprocess.Popen([sys.executable, "-c", f"import os,time; f=os.open({name!r}, os.O_RDONLY|os.O_NOCTTY); time.sleep(30)"])
+time.sleep(0.5)
+with redirect_stderr(io.StringIO()):
+    ein.DIN = name
+    e = ein.Eingaben()
+    e._roh_geraete = lambda: []
+    warten(lambda: "belegt" in e.status.get("MIDI-Buchse", ""), 8)
+    st = e.status.get("MIDI-Buchse", "")
+    offen = e.din_leser is not None and e.din_leser.fd is not None
+    e.ende()
+halter.kill()
+pruefe("belegt von" in st and not offen, f"DinLeser: belegte Buchse wird nicht geöffnet ({st!r})")
 os.close(m)
 os.close(s)
 

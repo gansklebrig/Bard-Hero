@@ -119,6 +119,8 @@ case "$1" in
     echo "== Pakete =="; "$PY" -c "import pygame, numpy, jack; print('pygame', pygame.version.ver, '· numpy', numpy.__version__, '· jack', jack.__version__)" 2>&1 | tail -1
     echo "fluidsynth: $(command -v fluidsynth)"; echo "Soundfont: $("$PY" "$SRC/rendern.py" --soundfont 2>&1)"
     echo "== Version =="; cat "$SRC/VERSION" 2>/dev/null
+    echo "== Gemeinsame Bibliothek =="; (cd "$SRC" && /usr/bin/python3 -c "import gemeinsam; print(gemeinsam.herkunft())" 2>&1 | tail -1)
+    echo "Ersatzkopie: $(cat "$SRC/zyngemeinsam_ersatz/zyngemeinsam/VERSION" 2>/dev/null) · installiert: $(cat /usr/local/lib/zyngemeinsam/zyngemeinsam/VERSION 2>/dev/null || echo –)"
     echo "== Dienste =="; for D in bard-hero zynthian jack2 zynsimple-dj imres-buehne; do echo "$D: $(systemctl is-active $D)"; done
     echo "== Lieder =="; ls "$DATEN/lieder" 2>/dev/null | tr '\n' ' '; echo; du -sh "$DATEN" 2>/dev/null
     echo "== Bildschirme =="; DISPLAY=:0 xrandr 2>/dev/null | grep " connected"

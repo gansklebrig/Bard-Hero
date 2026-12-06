@@ -19,6 +19,21 @@ os.environ.setdefault("BH_TON", "sdl")
 os.environ.setdefault("BH_KEINE_TASTEN", "1")
 os.environ.setdefault("BH_DATEN", "/tmp/bh-test-daten")
 os.environ.setdefault("BH_KEIN_UPDATE", "1")
+# gemeinsame Bibliothek (Ersatzkopie): MIDI-Weg, Lämpchen, Auftritt, Dauertest in einen Testordner
+_ZG = "/tmp/bh-test-zg"
+os.makedirs(_ZG, exist_ok=True)
+for _k, _v in (("ZG_DATEN", _ZG), ("ZG_MIDI_WEG", _ZG + "/midi-weg.json"), ("ZG_MIDI_AKTIV", _ZG + "/aktiv.json"),
+               ("ZG_MIDI_STAND", _ZG + "/stand.json"), ("ZS_JSON", _ZG + "/zynsimple.json"),
+               ("ZG_ALT_TEKK", _ZG + "/tekk.json"), ("ZG_ALT_BB", _ZG + "/bb.json"), ("ZG_ALT_BH", _ZG + "/bh.json"),
+               ("ZS_AUFTRITT", _ZG + "/auftritt-modus"), ("ZS_DT_MARKE", _ZG + "/dt.laeuft"),
+               ("ZS_DT_STOPP", _ZG + "/dt.stopp"), ("ZS_SPIELT", _ZG + "/spielt"), ("ZG_UPDATESPERRE", _ZG + "/sperre.json"),
+               ("ZG_CHECK_LOG", _ZG + "/check.log"), ("BH_DIN", _ZG + "/keine-din-buchse")):
+    os.environ.setdefault(_k, _v)
+for _f in ("midi-weg.json", "aktiv.json", "auftritt-modus", "dt.laeuft"):
+    try:
+        os.remove(os.path.join(_ZG, _f))
+    except OSError:
+        pass
 sys.path[:0] = [SPIEL, os.path.join(SPIEL, "lieder")]
 
 import pygame  # noqa: E402
@@ -103,6 +118,7 @@ class Roboter:
 
 
 def update_test(app):
+    """Updates als flache Zeilen im Menü: abgebrochene Installation erkennen, aufräumen, fortsetzen (ohne Internet)."""
     import shutil
     import zipfile
     akt = bh.akt
@@ -127,12 +143,21 @@ def update_test(app):
     with open(os.path.join(akt.CACHE, "bardhero-9.9.zip.teil"), "wb") as f:
         f.write(b"halb")
     os.makedirs(os.path.join(os.environ["BH_DATEN"], "lieder", "altes_lied"), exist_ok=True)
-    akt.pruefen = lambda timeout=10: {"installiert": jetzt, "neueste": neu, "verfuegbar": True, "fehler": None,
-                                      "zweig": "stabil", "zeit": time.time()}
-    app.wechsel(bh.Updates(app, bh.Titel(app)))
-    laufen(app, 1.5)
-    foto(app, "22-updates")
-    b = app.szene.bestand
+    app.upd_pruefen_fn = lambda: {"installiert": jetzt, "neueste": neu, "verfuegbar": True, "fehler": None,
+                                  "zweig": "stabil", "zeit": time.time()}
+    app.wechsel(bh.Einstellungen(app, "upd_suchen"))
+    taste(app, "return")                     # „Jetzt nach Updates suchen“
+    ende = time.monotonic() + 10
+    while (app.upd_sucht or app.update_bestand is None) and time.monotonic() < ende:
+        laufen(app, 0.2)
+    laufen(app, 0.5)
+    keys = [k for k, _, _ in app.szene.m.e]
+    app.szene.m.waehlen_schluessel("upd_fortsetzen")
+    laufen(app, 0.3)
+    foto(app, "22-updates-im-menue")
+    if "updates" in keys or any(isinstance(x, type) and x.__name__ == "Updates" for x in vars(bh).values()):
+        fehler.append("Die eigene Seite „Updates …“ gibt es noch")
+    b = app.update_bestand
     if not b or not b["bereit"] or b["bereit"][1] != neu:
         fehler.append(f"Update-Bestand: bereites Update nicht erkannt ({b and b['bereit']})")
         return
@@ -140,22 +165,38 @@ def update_test(app):
     for muss in ("abgebrochener Download", "schon installiert", "Lied gibt es nicht mehr"):
         if muss not in gruende:
             fehler.append(f"Aufräumen findet nicht: {muss} ({gruende})")
-    if app.szene.m.e[0][0] != "fortsetzen":
-        fehler.append("„Installation fortsetzen“ fehlt im Update-Menü")
+    if "upd_fortsetzen" not in keys:
+        fehler.append(f"„Installation fortsetzen“ fehlt im Menü ({keys})")
     # aufräumen (ohne apt)
-    app.szene.bestand["weg"] = [w for w in app.szene.bestand["weg"] if w[0] != akt.APT_CACHE]
-    app.szene.m.wahl = [k for k, _, _ in app.szene.m.e].index("aufraeumen")
+    app.update_bestand["weg"] = [w for w in app.update_bestand["weg"] if w[0] != akt.APT_CACHE]
+    app.szene.m.waehlen_schluessel("upd_aufraeumen")
     taste(app, "return")
-    laufen(app, 1.5)
-    rest = sorted(os.listdir(akt.CACHE))
+    ende = time.monotonic() + 10
+    while (app.upd_sucht or app.update_bestand is None) and time.monotonic() < ende:
+        laufen(app, 0.2)
+    rest = sorted(x for x in os.listdir(akt.CACHE) if x != "entpackt")
     if rest != [f"bardhero-{neu}.zip"]:
         fehler.append(f"Nach dem Aufräumen liegt noch: {rest}")
-    # fortsetzen → installiert in einen Testordner
-    os.environ.update(BH_DIR="/tmp/bh-upd-install", BH_KEIN_DIENST="1", BH_OHNE_SYSTEMD="1")
-    shutil.rmtree("/tmp/bh-upd-install", ignore_errors=True)
-    app.szene.m.wahl = 0
+    # fortsetzen → installiert in einen Testordner (Auftritts-Modus sperrt vorher)
+    open(os.environ["ZS_AUFTRITT"], "w").close()
+    laufen(app, 0.3)
+    keys = [k for k, _, _ in app.szene.m.e]
+    if keys.count("upd_gesperrt") != 1 or "upd_fortsetzen" in keys or keys[0] != "auftritt_aus":
+        fehler.append(f"Auftritts-Modus: Update-Zeilen nicht gesperrt / Ausschalt-Zeile fehlt ({keys[:3]} …)")
+    foto(app, "22b-updates-gesperrt")
+    app.szene.m.waehlen_schluessel("auftritt_aus")
     taste(app, "return")
-    ende = time.monotonic() + 60
+    laufen(app, 0.5)
+    if os.path.exists(os.environ["ZS_AUFTRITT"]):
+        fehler.append("„Auftritts-Modus ist an – ausschalten“ schaltet nicht aus")
+    os.environ.update(BH_DIR="/tmp/bh-upd-install", BH_KEIN_DIENST="1", BH_OHNE_SYSTEMD="1")
+    app.updater.ohne_systemd = True
+    shutil.rmtree("/tmp/bh-upd-install", ignore_errors=True)
+    app.szene.bauen("upd_fortsetzen")
+    if app.szene.m.key != "upd_fortsetzen":
+        fehler.append("„Installation fortsetzen“ nach dem Aufräumen weg")
+    taste(app, "return")
+    ende = time.monotonic() + 90
     while time.monotonic() < ende and not (app.updater.stand["fertig"] or app.updater.stand["fehler"]):
         laufen(app, 0.3)
     foto(app, "23-update-fertig")
@@ -168,9 +209,214 @@ def update_test(app):
                     fehler.append("Update hat die falsche Version installiert")
         except OSError:
             fehler.append("Update hat nichts installiert")
+        if not os.path.isdir("/tmp/bh-upd-install/zyngemeinsam_ersatz/zyngemeinsam"):
+            fehler.append("Update hat die Ersatzkopie der Bibliothek nicht mitgebracht")
         if os.path.exists(os.path.join(akt.CACHE, f"bardhero-{neu}.zip")):
             fehler.append("Installierte Update-ZIP wurde nicht gelöscht")
+    app.upd_neustart_ab = float("inf")
     print(f"Update: {jetzt} → {neu} {'ok' if app.updater.stand['fertig'] else 'FEHLER'}")
+
+
+def zyn(app, name, halten=0.05):
+    t = time.monotonic()
+    app.eingaben.q.append(("taste", "zyn", name, t, 1))
+    laufen(app, halten)
+    app.eingaben.q.append(("taste", "zyn", name, time.monotonic(), 0))
+    laufen(app, 0.1)
+
+
+def zynthian_tasten_test(app):
+    """Grund-Karte, vier Fenster, MIDI-Weg, Bühnen-Check, Leiste, REC 5 s halten, Panik, ALT-Tastenkarte."""
+    gemeinsam = bh.zg is not None
+    app.wechsel(bh.Titel(app))
+    laufen(app, 0.6)
+    k, regler = app.karte()
+    soll = {"STOP": "Panik", "TEMPO": "Tap", "MENU": "Menü", "ZS3": "Spielen", "MIXER": "Ton", "CTRL": "Prüfen"}
+    if gemeinsam:
+        soll["PAD"] = "MIDI-Weg"
+    for t, text in soll.items():
+        if k.get(t, ("",))[0] != text:
+            fehler.append(f"Grund-Karte: {t} = {k.get(t)} statt {text}")
+    if "Start" not in k.get("PLAY", ("",))[0]:
+        fehler.append(f"Grund-Karte: PLAY = {k.get('PLAY')}")
+    # LEDs nur aus der Karte: was gesendet wurde = was karte() sagt
+    gesendet = {}
+    app.eingaben.led = lambda n, rgb: gesendet.__setitem__(n, tuple(rgb))
+    if app.licht.zg is not None:
+        app.licht.zg._senden = lambda text: [gesendet.__setitem__(z.split()[1], tuple(int(x) for x in z.split()[2:5]))
+                                             for z in text.split("\n")]
+    app.licht.stand = None
+    if app.licht.zg is not None:
+        app.licht.zg.zuletzt_alles = 0
+    laufen(app, 0.1)
+    k, _ = app.karte()
+    farbe = app.licht.zg.farbe if app.licht.zg is not None else (lambda rgb: tuple(rgb))
+    falsch = [t for t in bh.licht.TASTEN if gesendet.get(t) != (farbe(k[t][1]) if t in k else (0, 0, 0))]
+    if falsch:
+        fehler.append(f"LEDs weichen von karte() ab: {falsch}")
+    # Leiste
+    if gemeinsam:
+        felder = [f["feld"] for f in app.leiste.felder]
+        for muss in ("start", "tempo", "takt", "ton", "schloss"):
+            if muss not in felder:
+                fehler.append(f"Leiste: Feld {muss} fehlt ({felder})")
+        if app.leiste_hoehe() != round(52 * app.groesse[1] / 480):
+            fehler.append(f"Leiste: Höhe {app.leiste_hoehe()}")
+        foto(app, "30-titel-mit-leiste")
+    # MENU = Menü, nochmal = zu
+    zyn(app, "MENU")
+    if not isinstance(app.szene, bh.Einstellungen):
+        fehler.append(f"MENU öffnet das Menü nicht ({type(app.szene).__name__})")
+    foto(app, "31-menue-flach")
+    keys = [x[0] for x in app.szene.m.e]
+    if gemeinsam and not any(x.startswith("mw:") for x in keys):
+        fehler.append("Menü: die Zeilen des MIDI-Wegs fehlen")
+    if gemeinsam:
+        app.szene.m.waehlen_schluessel("mw:takt")
+        laufen(app, 0.2)
+        foto(app, "31b-menue-midiweg")
+    zyn(app, "MENU")
+    if not isinstance(app.szene, bh.Titel):
+        fehler.append("MENU nochmal schließt das Menü nicht")
+    # Fenster
+    zyn(app, "MIXER")
+    if not isinstance(app.szene, bh.Pegel):
+        fehler.append("MIXER öffnet „Ton“ nicht")
+    zyn(app, "CTRL")
+    if not isinstance(app.szene, bh.MidiTest):
+        fehler.append("CTRL öffnet „Prüfen“ nicht")
+    if gemeinsam:
+        zyn(app, "PAD")
+        laufen(app, 0.5)
+        if not isinstance(app.szene, bh.seiten.MidiWeg):
+            fehler.append("PAD öffnet den MIDI-Weg nicht")
+        foto(app, "32-midi-weg")
+        vorher = bh.zg_midiweg.eingang_kanal("keytar")
+        sz = app.szene
+        sz.wahl = [k for _, k, _ in sz.auswahl()].index("quelle:keytar:kanal")
+        zyn(app, "SEL")
+        if bh.zg_midiweg.eingang_kanal("keytar") == vorher and not bh.zg_midiweg.lesen()["quellen"][1].get("erkennen"):
+            fehler.append("MIDI-Weg: SEL stellt den Keytar-Kanal nicht um")
+        app.keytar_kanal_setzen(0)
+        laufen(app, 0.3)
+        foto(app, "32b-midi-weg-auswahl")
+        zyn(app, "PAD")
+        laufen(app, 0.5)
+        if not isinstance(app.szene, bh.seiten.BuehnenCheck):
+            fehler.append("PAD nochmal öffnet den Bühnen-Check nicht")
+        c = app.check
+        ende = time.monotonic() + 5
+        while c and not c.wartet_auf_antwort() and time.monotonic() < ende:
+            laufen(app, 0.2)
+        foto(app, "33-buehnen-check-wartet")
+        k, _ = app.karte()
+        if k.get("F1", ("",))[0] != "klingt" or k.get("PLAY", ("",))[0] != "nochmal":
+            fehler.append(f"Bühnen-Check: Karte F1/PLAY = {k.get('F1')} / {k.get('PLAY')}")
+        if c and c.wartet_auf_antwort():
+            zyn(app, "F2")
+        ende = time.monotonic() + 40
+        while c and c.laeuft and time.monotonic() < ende:
+            laufen(app, 0.3)
+        laufen(app, 0.4)
+        foto(app, "34-buehnen-check-ergebnis")
+        tn = next((p for p in c.punkte() if p["id"] == "testnote"), {})
+        if tn.get("stufe") not in ("rot", "gelb"):
+            fehler.append(f"Bühnen-Check: Testnote nach F2 = {tn.get('stufe')}")
+        if os.path.exists(os.environ["ZS_AUFTRITT"]):
+            os.remove(os.environ["ZS_AUFTRITT"])      # der Check schaltet am Ende den Auftritts-Modus ein
+        zyn(app, "BACK")
+        laufen(app, 0.3)
+    zyn(app, "ZS3")
+    if not isinstance(app.szene, bh.Titel):
+        fehler.append(f"ZS3 führt nicht zum Spielen ({type(app.szene).__name__})")
+    # REC: 4,9 s halten löst nicht aus, 5 s schon (genau einmal); kurzer Druck, Loslassen, andere Taste: nichts
+    umgeschaltet = []
+    app.aufnahme.umschalten = lambda: umgeschaltet.append(1) or "Aufnahme (Test)"
+    t0 = time.monotonic()
+    app.rec.druck(t0)
+    app.rec.tick(t0 + 4.9)
+    if umgeschaltet:
+        fehler.append("REC: 4,9 s halten hat schon ausgelöst")
+    if app.rec.los(t0 + 4.9) != "abgebrochen" or umgeschaltet:
+        fehler.append("REC: nach 4,9 s losgelassen – sollte abbrechen")
+    app.eingaben.q.append(("taste", "zyn", "REC", time.monotonic(), 1))      # echt gedrückt halten: Bild und LED
+    laufen(app, 1.2)
+    foto(app, "35-rec-halten")
+    k, _ = app.karte()
+    if not ("5 s" in k.get("REC", ("",))[0] and k["REC"][1][0] > 60):
+        fehler.append(f"REC: Karte zeigt das Halten nicht (füllt sich nicht) ({k.get('REC')})")
+    app.rec.tick(app.rec.seit + 5.0)
+    if len(umgeschaltet) != 1:
+        fehler.append(f"REC: 5 s halten löst nicht genau einmal aus ({len(umgeschaltet)})")
+    app.rec.tick(app.rec.seit + 9.0)
+    app.eingaben.q.append(("taste", "zyn", "REC", time.monotonic(), 0))
+    laufen(app, 0.1)
+    if len(umgeschaltet) != 1:
+        fehler.append("REC: weiter gehalten hat ein zweites Mal ausgelöst")
+    zyn(app, "REC")                              # kurzer Druck: nichts
+    t1 = time.monotonic()
+    app.rec.druck(t1)
+    app.rec.andere_taste(t1 + 2)                 # andere Taste bricht ab
+    app.rec.tick(t1 + 6)
+    app.rec.los(t1 + 6)
+    if len(umgeschaltet) != 1:
+        fehler.append("REC: kurzer Druck oder abgebrochenes Halten hat ausgelöst")
+    # Panik und Tap
+    zyn(app, "STOP")
+    if "Panik" not in app.meldung_text[0]:
+        fehler.append("STOP: keine Panik-Meldung")
+    for _ in range(3):
+        zyn(app, "TEMPO", 0.02)
+        laufen(app, 0.4)
+    if not 100 < app.tap_bpm < 200:
+        fehler.append(f"TEMPO: Tap ergibt {app.tap_bpm:.0f} BPM")
+    # ALT gehalten: Tastenkarte, Regler 1 = Gesamt
+    app.eingaben.q.append(("taste", "zyn", "ALT", time.monotonic(), 1))
+    laufen(app, 0.4)
+    vorher = app.e["pegel"]["musik"]
+    app.eingaben.q.append(("dreh", "zyn", 1, time.monotonic(), -2))
+    laufen(app, 0.2)
+    foto(app, "36-alt-tastenkarte")
+    app.eingaben.q.append(("taste", "zyn", "ALT", time.monotonic(), 0))
+    laufen(app, 0.1)
+    if abs(app.e["pegel"]["musik"] - (vorher - 0.04)) > 0.001:
+        fehler.append(f"ALT + Regler 2 (Musik): {vorher} → {app.e['pegel']['musik']}")
+    # PLAY im Titel = Start (Liedauswahl), dort PLAY = Lied starten, im Spiel F1–F4 + PLAY = Saiten
+    zyn(app, "PLAY")
+    if not isinstance(app.szene, bh.Liedwahl):
+        fehler.append(f"PLAY im Titel führt nicht zur Liedauswahl ({type(app.szene).__name__})")
+        return
+    while not app.lieder[app.szene.wahl]["bereit"]:
+        taste(app, "down")
+    zyn(app, "PLAY")
+    if not isinstance(app.szene, bh.Spiel):
+        fehler.append("PLAY in der Liedauswahl startet das Lied nicht")
+        return
+    ende = time.monotonic() + 20
+    while app.szene.zustand != "spielt" and time.monotonic() < ende:
+        laufen(app, 0.2)
+    k, _ = app.karte()
+    if k.get("PLAY", ("",))[0] != "Saite 5" or k.get("F1", ("",))[0] != "Saite 1" or "PAD" in k:
+        fehler.append(f"Im Spiel: PLAY {k.get('PLAY')} · F1 {k.get('F1')} · PAD {k.get('PAD')}")
+    zyn(app, "PAD")
+    if not isinstance(app.szene, bh.Spiel):
+        fehler.append("Im Spiel öffnet eine Fenster-Taste etwas")
+    if gemeinsam and app.leiste_hoehe() != round(30 * app.groesse[1] / 480):
+        fehler.append(f"Im Spiel: Leiste nicht schmal ({app.leiste_hoehe()})")
+    laufen(app, 2.0)
+    foto(app, "37-spiel-mit-leiste")
+    zyn(app, "STOP")                             # Panik im Spiel = Pause
+    if not app.szene.pause:
+        fehler.append("STOP im Spiel hält nicht an")
+    zyn(app, "PLAY")                             # in der Pause: weiter
+    if app.szene.pause:
+        fehler.append("PLAY in der Pause spielt nicht weiter")
+    zyn(app, "STOP")
+    if app.szene.pause:
+        app.szene.pause.waehlen_schluessel("aufgeben")
+        app.szene.pause_waehlen()
+    laufen(app, 0.3)
+    print("Zynthian-Tasten: Grund-Karte, Fenster, MIDI-Weg, Bühnen-Check, REC 5 s, Panik, Tap, ALT – geprüft")
 
 
 def daten_vorbereiten():
@@ -371,7 +617,11 @@ def main():
     laufen(app, 0.3)
     foto(app, "20-midi-pruefen")
     taste(app, "return")
-    if app.e["midi_kanal"] != 5 or ein.kanal != 4:
+    if bh.zg_midiweg is not None:
+        k = bh.zg_midiweg.eingang_kanal("keytar")
+        if k != 5 or ein.kanal != 4:
+            fehler.append(f"Keytar-Kanal nicht im MIDI-Weg übernommen: {k} / Filter {ein.kanal}")
+    elif app.e["midi_kanal"] != 5 or ein.kanal != 4:
         fehler.append(f"MIDI-Kanal nicht übernommen: {app.e['midi_kanal']}")
     ein.holen()
     ein._midi(time.monotonic(), "Gitarre", bytes([0x90, 60, 100]))
@@ -379,6 +629,8 @@ def main():
     angekommen = [e for e in ein.holen() if e[0] == "an"]
     if len(angekommen) != 1 or angekommen[0][2] != 62:
         fehler.append(f"Kanal-Filter: {angekommen}")
+    if bh.zg_midiweg is not None:
+        app.keytar_kanal_setzen(0)
     app.e["midi_kanal"] = 0
     app.kanal_setzen()
     # DIN-Buchse: Baudrate nicht einstellbar → laut im Bild (Meldung) und rot in „MIDI prüfen“
@@ -398,6 +650,8 @@ def main():
     if abs(app.e["pegel"]["master"] - (vorher - 0.1)) > 0.001:
         fehler.append(f"Lautstärke-Regler: {vorher} → {app.e['pegel']['master']}")
     taste(app, "escape")
+    # Zynthian-Tasten: Grund-Karte, Fenster, MIDI-Weg, Bühnen-Check, Leiste, REC 5 s halten
+    zynthian_tasten_test(app)
     # Updates: abgebrochene Installation erkennen, aufräumen, fortsetzen (ohne Internet)
     update_test(app)
     # alle Themen einmal zeigen

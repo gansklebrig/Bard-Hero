@@ -3,10 +3,11 @@
 Bard Hero – Bluetooth am Gerät: die Zeile „🎧 Bluetooth“ in den Einstellungen und die Bluetooth-Liste (eine Ebene tief).
 Die Musik geht dann ZUSÄTZLICH an einen Bluetooth-Lautsprecher oder eine Anlage; der Kabelausgang bleibt.
 
-Die Arbeit macht ZynSimple (ab 10.0): das Befehlszeilen-Werkzeug dj/bluetooth.py
-    python3 bluetooth.py stand | suchen [sek] | verbinden MAC | trennen | vergessen MAC | an | aus | einrichten
-antwortet mit EINER Zeile JSON, Fehler stehen in „fehler“. Fehlt das Werkzeug, zeigt die Zeile
-„braucht ZynSimple 10.0“ und tut nichts.
+Die Arbeit macht die gemeinsame Bibliothek: python3 -m zyngemeinsam.bluetooth (ohne Bibliothek wie bisher ZynSimples
+dj/bluetooth.py, ab 10.0)
+    … stand | suchen [sek] | verbinden MAC | trennen | vergessen MAC | an | aus | einrichten
+antwortet mit EINER Zeile JSON, Fehler stehen in „fehler“. Fehlt beides, zeigt die Zeile „braucht ZynSimple 10.0“ und
+tut nichts. Tests: BH_BLUETOOTH (Attrappe) gilt immer vor der Bibliothek.
 
 Alle Aufrufe laufen in EINEM Hintergrund-Faden mit Zeitgrenze; die Oberfläche liest nur den letzten Stand und wartet
 nie. Ist der Faden beschäftigt, wird höchstens EIN Auftrag vorgemerkt und gleich danach erledigt.
@@ -23,10 +24,13 @@ import time
 
 import pygame
 
+import gemeinsam
 import grafik as g
 import licht as L
 
 PFAD = os.environ.get("BH_BLUETOOTH", "/zynthian/zynthian-my-data/zynsimple/dj/bluetooth.py")
+# zyngemeinsam.bluetooth als eigener Prozess (hängt Bluetooth, hängt nie die Oberfläche) – außer eine Attrappe ist gesetzt
+GEMEINSAM = None if os.environ.get("BH_BLUETOOTH") else gemeinsam.wurzel()
 FEHLT = "braucht ZynSimple 10.0"
 HINWEIS = "Zum Spielen Kabelausgang – Bluetooth verschiebt den Takt"
 ERGEBNIS_SEK = 30.0                 # so lange steht das Ergebnis der letzten Arbeit oben in der Liste
@@ -42,7 +46,15 @@ ARBEIT_TEXT = {"schaut": "schaut …", "sucht": "sucht …", "verbindet": "verbi
 
 
 def da():
-    return os.path.isfile(PFAD)
+    return bool(GEMEINSAM) or os.path.isfile(PFAD)
+
+
+def befehl(*args):
+    """→ (Befehl, Umgebung) für einen Aufruf des Bluetooth-Werkzeugs."""
+    if GEMEINSAM:
+        return ([sys.executable or "python3", "-m", "zyngemeinsam.bluetooth"] + [str(a) for a in args],
+                dict(os.environ, PYTHONPATH=GEMEINSAM))
+    return [sys.executable or "python3", PFAD] + [str(a) for a in args], None
 
 
 def _protokoll(text):
@@ -57,8 +69,8 @@ def aufruf(*args):
     if ZEIT_HOECHSTENS > 0:
         zeit = min(zeit, ZEIT_HOECHSTENS)
     try:
-        r = subprocess.run([sys.executable or "python3", PFAD] + [str(a) for a in args], capture_output=True, text=True,
-                           timeout=zeit, stdin=subprocess.DEVNULL)
+        cmd, env = befehl(*args)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=zeit, stdin=subprocess.DEVNULL, env=env)
     except subprocess.TimeoutExpired:
         return {"fehler": f"Keine Antwort nach {zeit} s – nochmal versuchen"}
     except OSError as e:

@@ -109,6 +109,7 @@ app.uhr = pygame.time.Clock()
 app.start_render_ab = time.monotonic() + 3600          # keine Lieder rendern – hier geht es um Bluetooth
 gesendet = []
 app.eingaben.led = lambda n, rgb: gesendet.append((n, tuple(rgb)))
+app.licht.zg = None                    # LEDs zum Mitschreiben über den eigenen Sender (gleiche Karte, gleiche Farben)
 langsam = []
 
 
@@ -137,7 +138,7 @@ def warten(bed, sek=15):
 
 
 def licht_von(t):
-    k = licht.karte(app)
+    k = app.karte()
     return k[0].get(t, ("", licht.AUS)) if k else None
 
 
@@ -180,7 +181,7 @@ pruef(kenn()[:2] == ["suchen", "einrichten"] and "geraet:" + KOPF in kenn() and 
 runde()
 pruef(getattr(app.szene, "hinweis_text", "") == bw.HINWEIS == "Zum Spielen Kabelausgang – Bluetooth verschiebt den Takt",
       "Hinweis zum Takt steht deutlich oben")
-pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.ROT and licht_von("MIXER")[1] == licht.AUS,
+pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0] == "Ton",
       "Licht der Liste: ▲▼ gold, BACK rot, Rest aus")
 foto("bluetooth-liste")
 

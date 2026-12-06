@@ -4,6 +4,79 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.82: gemeinsame Bibliothek – dieselben Tasten, dieselbe Leiste wie in jeder Zynthian-App
+
+Bard Hero nutzt jetzt die gemeinsame Bibliothek aller Zynthian-Apps (`zyngemeinsam`, kommt mit ZynSimple). Bard Hero
+bringt eine **Ersatzkopie** mit (Ordner `zyngemeinsam_ersatz`) und nimmt immer die neuere von beiden (installiert oder
+Ersatz). Fehlen beide, läuft alles wie bisher auf dem eigenen Weg (ohne Leiste, MIDI-Weg und Bühnen-Check).
+Welche gerade gilt, steht im Menü unter „Gerät → Gemeinsame Bibliothek“ und in `bard-hero pruefen`.
+
+**Neu im Bild**
+- **„Was spielt gerade“-Leiste oben** (wie in jeder App): ▶/■ · Tempo · Takt-Quelle („TR-8S · Takt kommt“ grün,
+  „TR-8S? · kein Takt!“ rot) · Handpan → Streichfett mit zwei Lämpchen · Tonart des Liedes · Ton-Pegel (fällt der Ton
+  aus: rot „KEIN TON“) · CPU/°C · Schloss = Auftritts-Modus. Im Spiel ist sie schmal (▶ · Tempo · Takt · Ton · Schloss).
+- **MIDI-Weg (PAD):** ein Bild für alle Programme – Geräte links, Bard Hero in der Mitte, Streichfett/Zynthian rechts,
+  Linien für Thru, „spielt mit“ und Takt, Lämpchen mit der letzten Note. ▲▼ (oder Regler) wählen, SEL/Tipp stellt um
+  (Kanal +1, Weg an/aus, Takt-Quelle), ◀ ▶ = −1/+1. Was hier steht, gilt in jedem Programm.
+- **Bühnen-Check (PAD nochmal):** prüft die ganze Kette – Handpan anschlagen, Testnote an den Streichfett
+  (**F1 = klingt, F2 = nicht**), Takt 3 s zählen, Ton raus, Eingang, USB, Rechner, Speicher – mit großem Urteil oben
+  und „Was tun“ unten. **PLAY = nochmal prüfen.** Am Ende schaltet er den Auftritts-Modus ein (nicht im Dauertest).
+- **Tastenkarte:** ALT halten zeigt alle Tasten mit dem, was sie gerade tun – aus derselben Karte wie das Licht.
+- **Update-Fortschritt** unten im Bild (die Musik spielt weiter).
+
+**Tasten – jetzt wie in jeder App (Grund-Karte)**
+
+| Taste | Bard Hero |
+|---|---|
+| PLAY | Start: Titel und Menüs → gleich zur Liedauswahl (Solo) · Liedauswahl → Lied starten · Pause → weiter · Ergebnis → dasselbe Lied nochmal |
+| STOP | Panik: alles still (im Spiel = Pause, Vorschau aus, Streichfett „alle Noten aus“, wenn das Thru an ist) – schaltet nie aus |
+| REC | **5 s halten** = Aufnahme starten/stoppen (siehe unten) |
+| TEMPO | Tap – zeigt das getippte Tempo |
+| MENU | das Menü (eine flache Liste); MENU nochmal = zu |
+| BACK | kurz zurück · 3 s System-Menü · 10 s Notausgang ins Mischpult |
+| ALT halten | Schnellgriffe: Regler 1–4 = Gesamt · Musik · Melodie · Mikrofon; Tastenkarte im Bild |
+| ZS3 | Fenster „Spielen“ (Titel, Spielerwahl, Liedauswahl, Spiel) |
+| MIXER | Fenster „Ton“ (Ton & Mikrofon) |
+| CTRL | Fenster „Prüfen“ (MIDI prüfen) |
+| PAD | Fenster „MIDI-Weg“ · nochmal = Bühnen-Check |
+| F1–F4 | im Spiel Saiten (siehe unten), im Bühnen-Check F1 klingt / F2 nicht, sonst aus |
+
+**Ausnahme im Spiel:** solange ein Lied läuft (und beim Anlernen / „drück eine Taste“), sind **F1–F4 + PLAY die
+Saiten** – das steht beim Einzählen im Bild. Die Fenster-Tasten sind dann dunkel und tun nichts.
+Die Takt-Quelle liegt nie auf einer Taste – nur im MIDI-Weg (Menü oder PAD).
+
+**Änderungen gegenüber 1.81:** PLAY ist nicht mehr „OK“ in Menüs (dafür SEL), STOP ist nicht mehr „zurück“
+(dafür BACK), MENU öffnet überall das Menü. Die Tasten leuchten nur noch aus dieser einen Karte – auch im Titelbild
+und im Spiel (Saiten in den Farben der Notenbahn, bei Inspiration orange).
+
+**REC 5 s halten (Regel für alle Zynthian-Apps):** Ein einfacher Druck auf REC nimmt **nie** etwas auf. Erst wenn
+REC 5 s am Stück gehalten wird, startet bzw. stoppt die Aufnahme. Während des Haltens steht im Bild
+„weiter halten → Aufnahme starten (3 s)“ mit Balken, und die REC-Taste füllt sich von matt zu hellem Rot.
+Loslassen oder eine andere Taste/ein Regler bricht ab – ohne dass etwas passiert. Während der Aufnahme pulsiert REC
+rot. Aufgenommen wird, was aus dem Zynthian kommt (Band, Melodie, Mikrofon), als WAV nach
+`/zynthian/zynthian-my-data/bardhero/aufnahmen/` (mit `jack_capture`, ≈ 0,7 GB je Stunde; unter 2 GB freiem Platz
+startet sie nicht, unter 1 GB hört sie von selbst auf). Im Dauertest gibt es keine Aufnahmen.
+
+**MIDI:** Die DIN-Buchse liest Bard Hero jetzt über den gemeinsamen Leser (ein Leser, 31250 Baud, wartet, solange ein
+anderes Programm sie hält); läuft der gemeinsame MIDI-Verteiler, meldet sich Bard Hero dort an. Das Thru
+(Handpan → Streichfett) kommt aus dem MIDI-Weg. Aus „MIDI-Kanal (Eingang)“ wird der **Keytar-Kanal** des MIDI-Wegs:
+◀ ▶ stellt ihn um, **SEL = erkennen** (der nächste Ton der Keytar legt den Kanal fest). Der früher in Bard Hero
+eingestellte Kanal wird beim ersten Start einmal übernommen. „MIDI prüfen“ (CTRL) setzt ihn ebenso.
+
+**Menü:** eine flache Liste mit Überschriften (Spiel · Anzeige und Regler · MIDI mit allen Zeilen des MIDI-Wegs ·
+Netz · Update · Gerät). Die eigene Seite „Updates …“ gibt es nicht mehr – unter „Update · installiert: Version …“
+stehen die Zeilen direkt: „Version … laden und installieren“ bzw. „Installation fortsetzen“, „Jetzt nach Updates
+suchen“, „Aufräumen“, „Automatisch suchen“, „Update-Kanal“. Updates laden jetzt **sparsam** (nur geänderte Dateien,
+sonst von selbst das ganze Paket). Im Auftritts-Modus steht dort nur „Updates sind gesperrt“, und ganz oben im Menü
+„Auftritts-Modus ist an – ausschalten“.
+
+**WLAN und Bluetooth** kommen aus der gemeinsamen Bibliothek (derselbe Verwalter wie im Mischpult) – die Bedienung
+bleibt gleich. Ein über die Liste gewähltes Netz wird jetzt auch dann verbunden, wenn gerade noch gesucht wird
+(gleich danach).
+
+**Tasten-Helfer:** `python3 -m zyngemeinsam.tasten` (gemeinsam, LEDs gebündelt); steigt er gleich wieder aus, nimmt
+Bard Hero seinen eigenen `tasten.py`.
+
 ## Neu in Version 1.81: DIN-Buchse immer mit der richtigen Geschwindigkeit
 
 Die MIDI-Buchse (DIN, z. B. Keytar oder Handpan) braucht 31250 Baud. Bisher stellte Bard Hero das mit `stty` ein;
@@ -93,32 +166,36 @@ Spielstände, Einstellungen und vorbereitete Lieder liegen getrennt in `/zynthia
 ## Auftritts-Modus und Dauertest (gemeinsam mit den anderen Zynthian-Programmen)
 
 - **Auftritts-Modus** (eingeschaltet im Mischpult unter ⇄ Apps): Bard Hero sucht dann nicht nach Updates und
-  installiert keine. Im Titelmenü steht „Auftritts-Modus ist an – ausschalten“ – ein Tipp schaltet ihn für alle
-  Programme wieder aus.
+  installiert keine. Im Titelmenü und ganz oben im Menü steht „Auftritts-Modus ist an – ausschalten“ – ein Tipp
+  schaltet ihn für alle Programme wieder aus. Das Schloss in der Leiste zeigt ihn.
 - **Dauertest** (Mischpult → Einstellungen → System): Das Gerät probt allein und drückt auch in Bard Hero wahllos
-  Tasten. Solange er läuft, öffnen sich System-Menü, Einstellungen und Updates nicht; Rekorde und Einstellungen
-  werden danach zurückgespielt. **BACK lange halten** beendet den Test.
+  Tasten. Solange er läuft, öffnen sich System-Menü und Menü nicht, es gibt keine Updates, keine Aufnahmen und keine
+  Änderungen am MIDI-Weg; der Bühnen-Check schaltet keinen Auftritts-Modus ein. Rekorde und Einstellungen werden
+  danach zurückgespielt. **BACK lange halten** beendet den Test.
 
 ## Updates
 
-Bard Hero sucht beim Start und alle 6 Stunden selbst nach Updates (Einstellungen → Updates → „Automatisch
-suchen“). Gibt es eins, steht im Titelmenü „⬆ Update auf Version …“.
+Bard Hero sucht beim Start und alle 6 Stunden selbst nach Updates (MENU → Update → „Automatisch suchen“). Gibt es
+eins, steht im Titelmenü „⬆ Update auf Version …“ – ein Tipp lädt und installiert es gleich.
 
 - **Kanal Stabil** (Standard): nur Versionen, deren Tests grün sind. **Test**: immer das Neueste.
 - Ein Update wird geladen, installiert, und Bard Hero startet von selbst neu.
 - **Abgebrochene Installation:** Liegt die neueste Version schon heruntergeladen da, aber ist nicht installiert
-  (Strom weg, Neustart …), zeigt Updates „Installation fortsetzen“ – ohne neu herunterzuladen.
-- **Aufräumen:** Updates zeigt, was weg kann – alte oder schon installierte Update-Dateien, abgebrochene
+  (Strom weg, Neustart …), steht im Menü „Installation fortsetzen“ – ohne neu herunterzuladen.
+- **Sparsam:** geladen werden nur die geänderten Dateien (meist Kilobyte); klappt das nicht, das ganze Paket.
+- **Aufräumen:** das Menü zeigt, was weg kann – alte oder schon installierte Update-Dateien, abgebrochene
   Downloads, Entpack-Reste, Lieder, die es nicht mehr gibt, und den Paket-Zwischenspeicher – und wie viel Platz
   das bringt. Ein Tipp auf „Aufräumen“ löscht genau das.
 
 ## MIDI prüfen, MIDI-Kanal, Lautstärke-Drehregler
 
-- **MIDI prüfen** (Einstellungen → MIDI prüfen …): zeigt, welche MIDI-Eingänge gefunden wurden (JACK, USB,
+- **MIDI prüfen** (CTRL oder Menü → MIDI prüfen …): zeigt, welche MIDI-Eingänge gefunden wurden (JACK, USB,
   DIN-Buchse) und jede ankommende Taste mit Gerät, **Kanal** und Note. „Dein Controller sendet auf Kanal X“ –
   mit ✓ (SEL/Enter) wird genau dieser Kanal fest eingestellt. Kommt gar nichts an, liegt es nicht am Kanal,
   sondern an Kabel/Buchse.
-- **MIDI-Kanal (Eingang):** „alle“ (Standard) oder nur Kanal 1–16 – andere Kanäle werden dann ignoriert.
+- **Keytar-Kanal (Eingang):** steht im gemeinsamen MIDI-Weg (gilt in jedem Programm): „alle Kanäle“, „erkennt beim
+  ersten Ton“ oder Kanal 1–16 – andere Kanäle werden dann ignoriert. SEL = erkennen. Ohne Bibliothek wie bisher
+  „MIDI-Kanal (Eingang)“.
 - **DIN-Buchse:** Bard Hero liest sie selbst, wenn kein anderes Programm sie hält, und stellt 31250 Baud ein
   (siehe „Neu in Version 1.81“). Geht das nicht, steht es rot da – nie still eine falsche Geschwindigkeit.
 - **Lautstärke:** Drehregler 1 am Zynthian ist überall die Gesamtlautstärke (mit Anzeige), auch mitten im Lied.
@@ -172,6 +249,8 @@ eines Liedes, die Band spielt den Rest. Greifst du daneben, verstummt die Melodi
 ## Bedienung
 
 - **Menüs mit der Keytar:** C ▲ · D ▼ · E ◀ · F ▶ · G ✓ · A zurück. Am Zynthian: Pfeile, SEL, BACK.
+- **Zynthian-Tasten:** siehe Tabelle in „Neu in Version 1.82“ (PLAY Start · STOP Panik · REC 5 s halten · TEMPO Tap ·
+  MENU Menü · ALT Schnellgriffe · ZS3 Spielen · MIXER Ton · CTRL Prüfen · PAD MIDI-Weg/Bühnen-Check).
 - **Drehregler 1** = Lautstärke, überall. **BACK 3 s** = Bard Hero verlassen (zum Mischpult, Aus, Neustart). **BACK 10 s am Stück** = Notausgang direkt ins Mischpult, auch wenn das Spiel hängt.
 - Hilfe bei Problemen: `bard-hero pruefen` (per SSH) zeigt Pakete, Dienste, Lieder, Bildschirme und MIDI.
   Ein Absturz landet in `/zynthian/zynthian-my-data/bardhero/absturz.log`.

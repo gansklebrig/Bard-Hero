@@ -1,7 +1,8 @@
 name: Test
 
 # Bei jedem Hochladen: Code prüfen, alle Lieder musikalisch prüfen, das Spiel ohne Bildschirm durchspielen
-# (Solo, Duell, 3+3-Controller, Anschlag-Gitarre, MIDI prüfen, Updates, WLAN, Bluetooth). Erst wenn das grün ist, wird die Version
+# (Solo, Duell, 3+3-Controller, Anschlag-Gitarre, MIDI prüfen, Zynthian-Tasten, MIDI-Weg, Bühnen-Check, REC 5 s,
+# Updates, WLAN, Bluetooth), Bibliothek zyngemeinsam (Ersatzkopie) und Rückfall ohne sie. Erst wenn das grün ist, wird die Version
 # auf „stabil“ gestellt – das holt der Updater im Kanal „Stabil“.
 on:
   push:
@@ -30,12 +31,25 @@ jobs:
         run: python3 tests/netz_test.py /tmp/bh-fotos
       - name: Bluetooth (bluetooth.py-Attrappe – Suchen, Verbinden, Trennen, Vergessen, Zeitgrenze, Oberfläche wartet nie)
         run: python3 tests/bluetooth_test.py /tmp/bh-fotos
-      - name: DIN-Buchse (pty-Attrappe – Overlay, termios2 ok, termios2 scheitert laut, zyngemeinsam, belegte Buchse)
+      - name: DIN-Buchse (pty-Attrappe – Overlay, termios2 ok, termios2 scheitert laut, zyngemeinsam DinLeser, belegte Buchse)
         run: python3 tests/din_test.py
+      - name: Gemeinsame Bibliothek – gemeinsam2_test.py gegen die Ersatzkopie (zyngemeinsam API 2)
+        run: python3 tests/gemeinsam2_lauf.py
+      - name: Auftritts-Modus und Dauertest im Rückfall ohne Bibliothek
+        run: BH_OHNE_ZYNGEMEINSAM=1 python3 tests/modus_test.py
+      - name: Rückfall ohne Bibliothek (Laden, Grund-Karte, Menü, REC 5 s halten)
+        run: python3 tests/rueckfall_test.py
+      - name: Zufallstest (3000 Eingaben wie im Dauertest – mit Bibliothek und im Rückfall)
+        run: |
+          python3 tests/zufall_test.py 3000 /tmp/bh-fotos
+          BH_OHNE_ZYNGEMEINSAM=1 python3 tests/zufall_test.py 2000
       - name: Installation testen
         run: |
           BH_KEIN_DIENST=1 BH_DIR=/tmp/bh-install bash install.sh
           test -f /tmp/bh-install/bardhero.py && test ! -d /tmp/bh-install/tests
+          test -f /tmp/bh-install/zyngemeinsam_ersatz/zyngemeinsam/zg_laden.py
+          test -f /tmp/bh-install/zyngemeinsam_ersatz/zyngemeinsam/VERSION
+          (cd /tmp/bh-install && ZG_ZIEL=/gibt-es-nicht python3 -c "import gemeinsam; h = gemeinsam.herkunft(); print(h); assert h.startswith('Ersatzkopie')")
           BH_KEIN_DIENST=1 BH_DIR=/tmp/bh-install bash install.sh | grep -q "Fertig!"
           test -d /tmp/bh-install.vorher
       - uses: actions/upload-artifact@v4

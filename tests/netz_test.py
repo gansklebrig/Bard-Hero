@@ -136,7 +136,11 @@ v = netz.Verwalter(prot.append)
 t0 = time.monotonic()
 v.suchen()
 pruef(time.monotonic() - t0 < 0.05 and v.arbeit == "sucht", f"Suchen kehrt sofort zurück ({(time.monotonic() - t0) * 1000:.0f} ms)")
-pruef(not v.verbinden("Proberaum", PW_NEU), "während gesucht wird, startet nichts Zweites")
+if netz.QUELLE == "zyngemeinsam":         # gemeinsamer Verwalter: Verbinden wird vorgemerkt, gleich danach erledigt
+    pruef(v.verbinden("Proberaum", PW_NEU) and v.vorgemerkt() and v.arbeit == "sucht",
+          "während gesucht wird: Verbinden vorgemerkt, nichts Zweites gleichzeitig")
+else:
+    pruef(not v.verbinden("Proberaum", PW_NEU), "während gesucht wird, startet nichts Zweites")
 while v.beschaeftigt():
     time.sleep(0.05)
 pruef([n["ssid"] for n in v.naehe][:3] == ["Heimnetz", "Bühne", "Proberaum"], f"sortiert: verbunden, gespeichert, dann Signal ({[n['ssid'] for n in v.naehe]})")
@@ -163,6 +167,7 @@ app.uhr = pygame.time.Clock()
 app.start_render_ab = time.monotonic() + 3600          # keine Lieder rendern – hier geht es ums WLAN
 gesendet = []
 app.eingaben.led = lambda n, rgb: gesendet.append((n, tuple(rgb)))
+app.licht.zg = None                    # LEDs zum Mitschreiben über den eigenen Sender (gleiche Karte, gleiche Farben)
 langsam = []
 
 
@@ -196,7 +201,7 @@ def warten(bed, sek=20):
 
 
 def licht_von(t):
-    k = licht.karte(app)
+    k = app.karte()
     return k[0].get(t, ("", licht.AUS)) if k else None
 
 
@@ -215,16 +220,16 @@ pruef("wlan" in schl and es.m.e[schl.index("wlan")][1] == "📶 WLAN", "Einstell
 pruef(warten(lambda: "Heimnetz" in dict((k, w) for k, _, w in app.szene.m.e)["wlan"]),
       "Wert der Zeile: Netz + IP (" + str(dict((k, w) for k, _, w in app.szene.m.e)["wlan"]) + ")")
 pruef("192.168.178.42" in dict((k, w) for k, _, w in app.szene.m.e)["wlan"], "IP steht in der Zeile")
-pruef(licht_von("SEL")[1] == licht.GRUEN and licht_von("BACK")[1] == licht.ROT and licht_von("MIXER")[1] == licht.AUS,
-      "Licht der Einstellungen aus karte(): SEL grün, BACK rot, Rest aus")
-pruef(("SEL", licht.GRUEN) in gesendet and ("MIXER", licht.AUS) in gesendet, "die LEDs wurden aus der Karte gesetzt")
+pruef(licht_von("SEL")[1] == licht.GRUEN and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0] == "Ton",
+      "Licht des Menüs aus karte(): SEL grün, BACK kupfer (Grund-Karte), MIXER = Fenster „Ton“")
+pruef(("SEL", licht.GRUEN) in gesendet and ("MIXER", licht.matt(licht.GOLD)) in gesendet, "die LEDs wurden aus der Karte gesetzt")
 foto("wlan-einstellungen")
 es.m.wahl = schl.index("wlan")
 taste("SEL")
 pruef(isinstance(app.szene, netzwahl.WlanListe), "SEL auf „📶 WLAN“ öffnet die WLAN-Liste")
 pruef(app.netz.arbeit == "sucht", "beim Öffnen wird gleich gesucht")
-pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.ROT and licht_von("LEFT")[1] == licht.AUS,
-      "Licht der Liste: ▲▼ gold, BACK rot, ◀▶ aus")
+pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.KUPFER and licht_von("LEFT")[1] == licht.AUS,
+      "Licht der Liste: ▲▼ gold, BACK kupfer, ◀▶ aus")
 pruef(warten(lambda: not app.netz.beschaeftigt() and any(z["kennung"] == "netz:Proberaum" for z in app.szene.zeilen)),
       "Netze in der Nähe erscheinen")
 kenn = [z["kennung"] for z in app.szene.zeilen]
@@ -305,7 +310,7 @@ tz.shift = 0
 runde()
 tz.ebene = "abc"
 runde()
-pruef(licht_von("BACK")[1] == licht.ROT and licht_von("SEL")[1] == licht.GRUEN and licht_von("UP")[1] == licht.GOLD,
+pruef(licht_von("BACK")[1] == licht.KUPFER and licht_von("SEL")[1] == licht.GRUEN and licht_von("UP")[1] == licht.GOLD,
       "Licht der Tastatur: SEL grün, Pfeile gold, BACK rot")
 # Zusatz ohne Touch: Regler wählt die Taste, SEL tippt
 vorher = tz._pw
@@ -348,7 +353,9 @@ t0 = time.monotonic()
 tz.tipp(next(r for a, w, r in tz._tasten_rects if a == "verbinden").center)
 pruef(time.monotonic() - t0 < 0.1 and tz.wartet, "„✓ Verbinden“ kehrt sofort zurück, Bild zeigt „verbindet …“")
 runde()
-pruef(licht.karte(app) and set(licht.karte(app)[0]) == {"BACK", "STOP"}, "während verbunden wird: nur BACK/STOP leuchten")
+_k = app.karte()[0]
+pruef(not {"UP", "DOWN", "LEFT", "RIGHT", "SEL", "F1", "F2", "F3", "F4"} & set(_k) and "BACK" in _k and "STOP" in _k,
+      "während verbunden wird: keine Wahltasten, nur die Grund-Karte (BACK, STOP …)")
 bilder, t0 = 0, time.monotonic()
 while (app.netz.beschaeftigt() or app.netz_spaeter) and time.monotonic() - t0 < 20:
     runde()
@@ -403,14 +410,15 @@ app.wechsel(netzwahl.WlanListe(app, einst))
 pruef(app.szene is einst, "Dauertest: WLAN-Liste geht nicht auf")
 os.remove(os.environ["ZS_DT_MARKE"])
 
-# zurück ins Titelbild: Grundglut statt Karte
+# zurück ins Titelbild: auch dort kommt das Licht nur aus der Karte (keine Grundglut mehr „von Hand“)
 gesendet.clear()
 alle_seit = []
 app.eingaben.leds_alle = lambda rgb: alle_seit.append(tuple(rgb))
 taste("BACK")
 runde()
-pruef(isinstance(app.szene, bh.Titel) and licht.karte(app) is None and licht.GRUNDGLUT in alle_seit,
-      "Titelbild (ohne Karte): Grundglut")
+_k = app.karte()[0]
+pruef(isinstance(app.szene, bh.Titel) and not alle_seit and _k.get("ZS3", ("",))[0] == "Spielen"
+      and _k.get("ZS3", ("", (0, 0, 0)))[1] == licht.GOLD, "Titelbild: Licht aus der Karte, ZS3 „Spielen“ hell")
 
 pruef(not langsam, f"kein Bild hat gewartet ({['%.2f' % x for x in langsam]})")
 pruef(not lesen().get("aktives_geloescht"), "das gerade genutzte Netz wurde nie gelöscht")

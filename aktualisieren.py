@@ -144,16 +144,22 @@ def bestand(neueste=None, lieder_ids=None):
                 weg.append((p, _groesse(p), "Entpack-Rest eines früheren Updates"))
         except OSError:
             pass
-    # Lieder, die es nicht mehr gibt
-    if lieder_ids:
-        for p in glob.glob(os.path.join(DATEN, "lieder", "*")):
-            if os.path.isdir(p) and os.path.basename(p) not in lieder_ids:
-                weg.append((p, _groesse(p), "Lied gibt es nicht mehr"))
+    weg += lieder_reste(lieder_ids)
     # Paket-Zwischenspeicher (von der Installation von pygame & Co.)
     debs = glob.glob(os.path.join(APT_CACHE, "*.deb"))
     if debs:
         weg.append((APT_CACHE, sum(_groesse(d) for d in debs), f"Paket-Zwischenspeicher ({len(debs)} Pakete)"))
     return {"bereit": bereit, "weg": weg}
+
+
+def lieder_reste(lieder_ids):
+    """Vorbereitete Lieder, die es nicht mehr gibt → [(pfad, groesse, grund)] (auch für den gemeinsamen Updater)."""
+    weg = []
+    if lieder_ids:
+        for p in glob.glob(os.path.join(DATEN, "lieder", "*")):
+            if os.path.isdir(p) and os.path.basename(p) not in lieder_ids:
+                weg.append((p, _groesse(p), "Lied gibt es nicht mehr"))
+    return weg
 
 
 def aufraeumen(weg):

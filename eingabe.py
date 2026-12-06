@@ -39,15 +39,21 @@ TASTATUR_SPUREN = [["1", "a"], ["2", "s"], ["3", "d"], ["4", "f"], ["5", "g"], [
 SPUR_NAMEN_MIDI = ["C", "D", "E", "F", "G"]
 
 
-try:                                   # gemeinsame Bibliothek aller Zynthian-Apps (kommt mit ZynSimple)
-    import zyngemeinsam
-    if getattr(zyngemeinsam, "API_VERSION", 0) < 1:
-        raise ImportError
-    from zyngemeinsam import midi as zg_midi
-except ImportError:
-    zyngemeinsam = zg_midi = None
-if os.environ.get("BH_OHNE_ZYNGEMEINSAM"):  # Tests: eingebauten Rückfall erzwingen
-    zyngemeinsam = zg_midi = None
+import gemeinsam                       # lädt zyngemeinsam (API 2: installiert oder Ersatzkopie, die neuere)
+
+zyngemeinsam = gemeinsam.zg
+zg_midi = zg_midiweg = zg_alsa = None
+if zyngemeinsam is not None:           # API 2: DIN-Buchse über midi.DinLeser, Lämpchen über midiweg
+    from zyngemeinsam import midi as zg_midi, midiweg as zg_midiweg, midi_alsa as zg_alsa
+elif not os.environ.get("BH_OHNE_ZYNGEMEINSAM"):
+    try:                               # Rückfall: ältere Bibliothek (API 1) – nur für die Baudrate
+        import zyngemeinsam
+        if getattr(zyngemeinsam, "API_VERSION", 0) < 1:
+            raise ImportError
+        from zyngemeinsam import midi as zg_midi
+    except ImportError:
+        zyngemeinsam = zg_midi = None
+DIN_LESER = zg_midi is not None and hasattr(zg_midi, "DinLeser") and zg_midiweg is not None
 
 BOOT_KONFIG = os.environ.get("BH_BOOT_KONFIG", "")      # leer = /boot/firmware/config.txt, dann /boot/config.txt
 BAUD_FEHLER = "DIN-Buchse: 31250 Baud nicht einstellbar"
@@ -230,6 +236,13 @@ class Eingaben:
         self.din_fehler = ""               # laut im Bild (App.schritt) und im Protokoll
         self.din_naechster = 0.0
         self.din_bytes = self.din_msgs = 0
+        # gemeinsame Bibliothek (API 2): EIN Leser an der DIN-Buchse (midi.DinLeser, mit Thru aus dem MIDI-Weg) –
+        # läuft der gemeinsame MIDI-Verteiler, meldet sich Bard Hero dort an (midi.Anmeldung) statt selbst zu lesen.
+        self.din_leser = None
+        self.anmeldung = None
+        self.clock_zeit = 0.0              # time.time() des letzten Clock-Schlags an der DIN-Buchse (für die Leiste)
+        self.noten_hoerer = None           # f(anschluss, bytes) – z. B. der Bühnen-Check (aus dem Lese-Faden!)
+        self.takt_hoerer = None            # f() bei jedem Clock-Schlag (aus dem Lese-Faden!)
         try:
             os.remove(SPIEL)
         except OSError:
@@ -241,9 +254,27 @@ class Eingaben:
         threading.Thread(target=self._roh, daemon=True).start()
 
     # ---- MIDI-Nachricht → Ereignis ----
-    def _midi(self, t, quelle, daten):
+    @staticmethod
+    def anschluss(quelle):
+        """Name einer Quelle → Anschluss im MIDI-Weg („din“ oder „usb:<schlüssel>“)."""
+        if quelle == "MIDI-Buchse" or re.search(r"ttymidi|serial|uart|\bDIN\b", quelle, re.I):
+            return "din"
+        return "usb:" + (zg_alsa.schluessel(quelle.replace("_", " ")) if zg_alsa else quelle.lower())
+
+    def _midi(self, t, quelle, daten, aktivitaet=True):
         if len(daten) < 2:
             return
+        if aktivitaet and zg_midiweg is not None:      # Lämpchen + Selbsterkennung (nur Speicher, darf aus dem Faden)
+            try:
+                zg_midiweg.aktivitaet(self.anschluss(quelle), daten)
+            except Exception:
+                pass
+        h = self.noten_hoerer
+        if h is not None:
+            try:
+                h(self.anschluss(quelle), daten)
+            except Exception:
+                pass
         st = daten[0] & 0xF0
         ch = daten[0] & 0x0F
         geraet = f"midi:{quelle}:{ch + 1}"
@@ -333,7 +364,12 @@ class Eingaben:
                         fd = offen.pop(pfad)[0]
                         if fd is not None:
                             os.close(fd)
+            if DIN_LESER and jetzt - getattr(self, "_din_geschaut", 0.0) > 2.0:
+                self._din_geschaut = jetzt
+                self._din_gemeinsam()
             fds = {v[0]: k for k, v in offen.items() if v[0] is not None}
+            if self.anmeldung is not None:
+                fds[self.anmeldung.fd()] = "verteiler"
             if not fds:
                 time.sleep(0.5)
                 continue
@@ -345,6 +381,9 @@ class Eingaben:
             t = time.monotonic()
             for fd in r:
                 pfad = fds[fd]
+                if pfad == "verteiler":
+                    self._verteiler_holen()
+                    continue
                 try:
                     daten = os.read(fd, 256)
                 except OSError:
@@ -387,6 +426,96 @@ class Eingaben:
         _log(f"DIN-Buchse {pfad}: {erg.get('text')} [{erg.get('quelle')}]")
         return fd
 
+    # ---- DIN-Buchse über die gemeinsame Bibliothek ----
+    def _din_gemeinsam(self):
+        """Alle 2 s: Verteiler da → anmelden; sonst EIN eigener DinLeser (wartet von selbst, solange ttymidi o. a. die
+        Buchse hat – nie zwei Leser). Hat JACK die Buchse schon (ttymidi), liest der DinLeser nicht mit."""
+        try:
+            verteiler = zg_midi.stand_lesen() is not None
+        except Exception:
+            verteiler = False
+        if verteiler:
+            if self.din_leser is not None:
+                self.din_leser.stop()
+                self.din_leser = None
+            if self.anmeldung is None:
+                try:
+                    self.anmeldung = zg_midi.Anmeldung("bardhero", quellen=["din"], arten=["kanal", "takt"])
+                    _log("DIN-Buchse: über den gemeinsamen MIDI-Verteiler")
+                except OSError as e:
+                    self.status["MIDI-Buchse"] = f"Verteiler: {e.strerror}"
+            if self.anmeldung is not None:
+                self.status["MIDI-Buchse"] = "offen (über den gemeinsamen MIDI-Verteiler)"
+            return
+        if self.anmeldung is not None:
+            self.anmeldung.ende()
+            self.anmeldung = None
+        if not DIN or not os.path.exists(DIN) or self.jack_midi_din():
+            if self.din_leser is not None:
+                self.din_leser.stop()
+                self.din_leser = None
+            return
+        if self.din_leser is None:
+            self.din_leser = zg_midi.DinLeser(DIN, bei_nachricht=self._din_nachricht, bei_takt=self._din_takt,
+                                              melden=_log, neu_oeffnen_s=DIN_BELEGT_PAUSE)
+            self.din_leser.start()
+        z = self.din_leser.zustand
+        baud = self.din_leser.baud or {}
+        if self.din_leser.fd is not None and baud and not baud.get("ok"):
+            text = f"{BAUD_FEHLER} ({baud.get('text') or 'unbekannt'})"
+            self.status["MIDI-Buchse"] = "31250 Baud nicht einstellbar!"
+            self.din_fehler = text
+        elif z.startswith("offen"):
+            self.status["MIDI-Buchse"] = f"offen ({DIN}, {baud.get('text') or '31250 Baud'})"
+            self.din_baud = baud.get("baud", "31250")
+            self.din_fehler = ""
+            self.din_einstellung = baud
+        elif z.startswith("wartet"):
+            self.status["MIDI-Buchse"] = z.replace("wartet (liest gerade: ", "belegt von ").rstrip(")") + \
+                " – Bard Hero liest nicht mit"
+        else:
+            self.status["MIDI-Buchse"] = z
+
+    def _din_nachricht(self, m, t):
+        """Rückruf des DinLeser (Lese-Faden): Aktivität hat der Leser schon gemeldet."""
+        self._midi(time.monotonic(), "MIDI-Buchse", m, aktivitaet=False)
+
+    def _din_takt(self, b, t):
+        if b == 0xF8:
+            self.clock_zeit = t
+            h = self.takt_hoerer
+            if h is not None:
+                try:
+                    h()
+                except Exception:
+                    pass
+
+    def _verteiler_holen(self):
+        try:
+            for quelle, zeit, d in self.anmeldung.holen():
+                if not d:
+                    continue
+                if d[0] >= 0xF8:
+                    if zg_midiweg is not None:
+                        zg_midiweg.aktivitaet(quelle, d, zeit)
+                    self._din_takt(d[0], zeit)
+                elif quelle == "din":
+                    if zg_midiweg is not None:
+                        zg_midiweg.aktivitaet("din", d, zeit)
+                    self._midi(time.monotonic(), "MIDI-Buchse", d, aktivitaet=False)
+        except Exception:
+            pass
+
+    def din_senden(self, daten):
+        """An den DIN-Ausgang (Streichfett) – nur über den eigenen Leser oder den Verteiler, nie ins Leere.
+        → True/False, None = es gibt gerade keinen Weg zur Buchse."""
+        if self.anmeldung is not None:
+            return self.anmeldung.senden("din", daten)
+        lz = self.din_leser
+        if lz is None or lz.fd is None:
+            return None
+        return lz.senden(daten)
+
     def _din_pruefen(self, pfad, nbytes, nmsgs):
         """Kommen an der DIN-Buchse Bytes, aber keine gültigen Nachrichten, stimmt etwas nicht. Früher wurde hier
         blind zwischen 31250 und 38400 umgeschaltet – das ergab ohne Overlay Kauderwelsch. Jetzt nur laut melden."""
@@ -417,7 +546,7 @@ class Eingaben:
                 continue
             name = name.split(" - ")[-1].strip() or name
             raus.append((p, name.replace(" ", "_")[:32]))
-        if DIN and os.path.exists(DIN) and not self.jack_midi_din():
+        if DIN and os.path.exists(DIN) and not self.jack_midi_din() and not DIN_LESER:
             raus.append((DIN, "MIDI-Buchse"))
         return raus
 
@@ -445,6 +574,10 @@ class Eingaben:
 
     def ende(self):
         self.laeuft = False
+        if self.din_leser is not None:
+            self.din_leser.stop()
+        if self.anmeldung is not None:
+            self.anmeldung.ende()
         try:
             self.sock.close()
         except OSError:
@@ -455,7 +588,7 @@ class Eingaben:
 # Was bedeutet ein Ereignis? (Menü-Steuerung und Spuren)
 # ---------------------------------------------------------------------------------------------------------
 ZYN_NAV = {"UP": "hoch", "DOWN": "runter", "LEFT": "links", "RIGHT": "rechts", "SEL": "ok", "BACK": "zurueck",
-           "MENU": "menue", "PLAY": "ok", "STOP": "zurueck", "DREH1": "ok", "DREH2": "ok", "DREH3": "ok", "DREH4": "ok"}
+           "MENU": "menue", "DREH1": "ok", "DREH2": "ok", "DREH3": "ok", "DREH4": "ok"}
 TASTATUR_NAV = {"up": "hoch", "down": "runter", "left": "links", "right": "rechts", "return": "ok", "enter": "ok",
                 "space": "ok", "escape": "zurueck", "backspace": "zurueck", "tab": "menue"}
 MIDI_NAV = {0: "hoch", 2: "runter", 4: "links", 5: "rechts", 7: "ok", 9: "zurueck"}   # C D E F G A
