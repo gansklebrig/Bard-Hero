@@ -631,7 +631,7 @@ class Titel(Szene):
         g.text_zeigen(s, "Spiel die Melodie – die Band spielt den Rest", int(H * 0.035), (W / 2, H * 0.28), g.CHAMP)
         bw = min(W * 0.5, H * 0.9)
         self.m.zeichnen(s, (W / 2 - bw / 2, H * 0.34, bw, H * 0.56))
-        g.text_zeigen(s, HINWEIS, int(H * 0.028), (W / 2, H * 0.95), g.TX2)
+        g.text_zeigen(s, HINWEIS, int(H * 0.028), (W / 2, H * 0.95), g.TX2, breite=W - 16)
         geraete = ", ".join(sorted(set(self.app.eingaben.geraete.values())))[:90]
         if geraete:
             g.text_zeigen(s, "Erkannt: " + geraete, int(H * 0.026), (W / 2, H * 0.915), (120, 110, 96))
@@ -789,7 +789,7 @@ class Spielerwahl(Szene):
                 if self.app.e["spieler"][0]["modus"] == "hero" else
                 "Barde: spiel die echten Töne der Melodie – jede Oktave zählt.")
         g.text_zeigen(s, tipp, int(H * 0.032), (W / 2, H * 0.87), g.TX2)
-        g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.95), g.TX2)
+        g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.95), g.TX2, breite=W - 16)
 
 
 class Liedwahl(Szene):
@@ -922,7 +922,7 @@ class Liedwahl(Szene):
                           int(H * 0.03), (kasten.centerx, y), g.CHAMP)
             y += H * 0.045
         g.text_zeigen(s, "✓ spielen  ·  zurück = Spielerwahl", int(H * 0.03), (kasten.centerx, kasten.bottom - H * 0.04), g.TX2)
-        g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.95), g.TX2)
+        g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.95), g.TX2, breite=W - 16)
 
 
 class Spiel(Szene):
@@ -1335,7 +1335,8 @@ class Spiel(Szene):
             g.text_zeigen(s, "Pause", int(H * 0.09), (W / 2, H * 0.16), g.GOLD2, fett=True)
             bw = min(W * 0.5, H * 0.9)
             self.pause.zeichnen(s, (W / 2 - bw / 2, H * 0.28, bw, H * 0.5))
-            g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.94), g.TX2)
+            pygame.draw.rect(s, g.BG, (0, H * 0.905, W, H * 0.075))     # ruhiger Grund: die Keytar-Buchstaben scheinen nicht durch
+            g.text_zeigen(s, HINWEIS, int(H * 0.026), (W / 2, H * 0.94), g.TX2, breite=W - 16)
 
     def hud(self, s, sp, zwei):
         W, H = s.get_size()
@@ -1572,8 +1573,9 @@ class Pegel(Szene):
             farbe = g.GRUEN if v < 0.75 else (g.GELB if v < 0.92 else g.ROT)
             pygame.draw.rect(s, farbe, (xx, y + h * (1 - v), W * 0.05, h * v), border_radius=8)
             g.text_zeigen(s, name, int(H * 0.03), (xx + W * 0.025, y + h + H * 0.04), g.TX2)
-        g.text_zeigen(s, "Mikro an Zynthian-Eingang 1 oder 2 – ideal: grün, kurz gelb", int(H * 0.028),
-                      (x + W * 0.1, H * 0.86), g.TX2)
+        for k, z in enumerate(g.umbrechen("Mikro an Zynthian-Eingang 1 oder 2 – ideal: grün, kurz gelb", int(H * 0.028),
+                                          W - x - 12)[:3]):
+            g.text_zeigen(s, z, int(H * 0.028), ((x + W) / 2, H * 0.84 + k * H * 0.036), g.TX2, breite=W - x - 12)
         g.text_zeigen(s, "◀ ▶ ändern  ·  zurück = fertig", int(H * 0.028), (W / 2, H * 0.96), g.TX2)
 
 

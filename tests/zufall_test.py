@@ -32,6 +32,12 @@ import pygame  # noqa: E402
 import bardhero as bh  # noqa: E402
 
 random.seed(int(os.environ.get("BH_ZUFALL_SEED", "7")))
+LESBAR = os.environ.get("BH_LESBAR")                            # BH_LESBAR=bericht.json: jedes Bild auf Lesbarkeit prüfen
+if LESBAR:
+    sys.path.insert(0, HIER)
+    import lesbar_pg  # noqa: E402
+    lesbar_pg.einhaengen(bh.g if hasattr(bh, "g") else __import__("grafik"), pygame)
+    pygame.display.get_desktop_sizes = lambda: [(800, 480)]     # wie das Zynthian-Display
 TASTEN = [t for t in bh.licht.TASTEN]
 fehler = []
 
@@ -54,7 +60,13 @@ gehalten = {}
 def schritt():
     t = time.monotonic()
     vorher = app.szene
+    if LESBAR:
+        lesbar_pg.neu()
     app.schritt(1 / 60)
+    if LESBAR:
+        sz = app.szene
+        lesbar_pg.pruefen(type(sz).__name__ + "".join(f" +{k}" for k in ("menue", "pause", "overlay", "dialog")
+                                                      if getattr(sz, k, None)))
     d = time.monotonic() - t
     # ein Szenenwechsel darf etwas dauern (ein Lied laden baut Notenbahn und Hintergrund) – sonst nie
     if d > (2.0 if app.szene is not vorher else 0.5):
@@ -152,6 +164,39 @@ app.aufraeumen = lambda: None
 app.ton.ende()
 print(f"Zufallstest ({'Bibliothek ' + bh.gemeinsam.herkunft() if bh.zg else 'Rückfall'}): {N} Eingaben in {dauer:.0f} s, "
       f"Szenen: {', '.join(sorted(szenen))}")
+if LESBAR:
+    # Seiten, die der Zufall selten erreicht: Einstellungen (jede Zeile), System, Ergebnis, Kalibrieren, Anlernen
+    def _taste(n):
+        app.eingaben.q.append(("taste", "zyn", n, time.monotonic(), 1))
+        app.eingaben.q.append(("taste", "zyn", n, time.monotonic(), 0))
+        schritt()
+    try:
+        os.remove(os.environ["ZS_DT_MARKE"])                       # Dauertest aus – sonst öffnen Einstellungen/System nicht
+    except OSError:
+        pass
+    for _bau in (lambda: bh.Einstellungen(app), lambda: bh.netzwahl.WlanListe(app, bh.Titel(app), suchen=False),
+                 lambda: bh.netzwahl.Zeichenwahl(app, "Heimnetz mit langem Namen", "WPA2", bh.Titel(app)),
+                 lambda: bh.bluetoothwahl.BluetoothListe(app, bh.Titel(app)), lambda: bh.System(app, bh.Titel(app)), lambda: bh.Pegel(app, bh.Titel(app)),
+                 lambda: bh.MidiTest(app, bh.Titel(app)), lambda: bh.Anlernen(app, 0, zurueck=bh.Titel(app))):
+        try:
+            _sz = _bau()
+        except Exception as _e:
+            print("Lesbarkeit: Seite nicht gebaut:", _e)
+            continue
+        if _sz is None:
+            continue
+        app.wechsel(_sz)
+        for _ in range(3):
+            schritt()
+        for _k in range(45):
+            if app.szene is not _sz:
+                break
+            if FOTOS and _k in (0, 12, 30):
+                os.makedirs(FOTOS, exist_ok=True)
+                pygame.image.save(app.bildschirm, os.path.join(FOTOS, f"lesbar-{type(_sz).__name__}-{_k}.png"))
+            _taste("DOWN")
+    _l = lesbar_pg.bericht(LESBAR)
+    print(f"Lesbarkeit: {len(_l)} Stellen → {LESBAR}")
 for f in fehler:
     print("✗", f)
 print("Zufallstest:", "alles in Ordnung" if not fehler else f"{len(fehler)} Fehler")

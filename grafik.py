@@ -85,7 +85,25 @@ def text(s, groesse, farbe=CHAMP, fett=False):
     return t
 
 
-def text_zeigen(ziel, s, groesse, pos, farbe=CHAMP, anker="mitte", fett=False, schatten=True):
+def passend(s, groesse, breite, fett=False, kleinste=None):
+    """Schriftgröße und Text so wählen, dass er höchstens `breite` Pixel breit ist: erst kleiner (bis 70 %),
+    dann am Ende mit … kürzen. Gibt (text, groesse) zurück."""
+    s = str(s)
+    kleinste = kleinste or max(8, int(groesse * 0.7))
+    gr = int(groesse)
+    while gr > kleinste and schrift(gr, fett).size(s)[0] > breite:
+        gr -= 1
+    f = schrift(gr, fett)
+    if f.size(s)[0] > breite:
+        while len(s) > 1 and f.size(s.rstrip(" ·–-,") + "…")[0] > breite:
+            s = s[:-1]
+        s = s.rstrip(" ·–-,") + "…"
+    return s, gr
+
+
+def text_zeigen(ziel, s, groesse, pos, farbe=CHAMP, anker="mitte", fett=False, schatten=True, breite=None):
+    if breite:
+        s, groesse = passend(s, groesse, breite, fett)
     t = text(s, groesse, farbe, fett)
     r = t.get_rect()
     setattr(r, {"mitte": "center", "links": "midleft", "rechts": "midright", "oben": "midtop",
@@ -917,7 +935,10 @@ class Bahn:
             for s in range(self.n):
                 if self.modus == "hero":
                     m, bw = self.spur_x(s, bt)
-                    text_zeigen(ziel, self.namen[s], max(10, int(bw * 0.26)), (self.cx + m, yt + bw * 0.42),
+                    # bei wenigen, breiten Spuren nicht unten aus dem Bild rutschen
+                    hz = ziel.get_height()
+                    gr = max(10, min(int(bw * 0.26), int((hz - yt) * 0.75)))
+                    text_zeigen(ziel, self.namen[s], gr, (self.cx + m, min(yt + bw * 0.42, hz - gr * 0.62)),
                                 heller(self.farbe(s), 0.85))
                     continue
                 if self.modus == "barde":

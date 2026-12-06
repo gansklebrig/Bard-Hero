@@ -4,6 +4,21 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.85: Texte überlappen nicht mehr
+
+- **Tastenkarte (ALT gehalten):** lange Belegungen wie „MIDI-Weg · erst Menü schließen“ ragten aus ihren Tasten – jetzt
+  wird die Schrift kleiner, notfalls stehen sie auf zwei Zeilen. Die Regler-Namen daneben kürzen sich mit „…“.
+- **Notenbahn:** bei wenigen, breiten Spuren rutschten die Tastennamen (F1, F2 …) unten aus dem Bild – sie bleiben jetzt
+  im Bild.
+- **Pause:** die Hinweiszeile unten hat einen ruhigen Grund, die Keytar-Buchstaben scheinen nicht mehr durch.
+- **Ton & Mikrofon:** der Hinweis „Mikro an Zynthian-Eingang 1 oder 2 …“ lief rechts aus dem Bild – jetzt auf zwei
+  Zeilen unter den Pegeln.
+- `grafik.text_zeigen(..., breite=…)` passt einen Text auf eine Breite ein (erst kleiner, dann „…“).
+
+Für Entwickler: `BH_LESBAR=bericht.json python3 tests/zufall_test.py 3000` prüft jedes Bild auf Text über Text, Text aus
+dem Feld und Text aus dem Bild (mit den echten Schriften, Bildschirm 800 × 480) und besucht dazu auch Einstellungen,
+System, WLAN, Bluetooth, Pegel, MIDI-Test und Anlernen.
+
 ## Neu in Version 1.84: Das Bild bleibt für immer an
 
 Nach längerer Zeit ohne Eingabe konnte das Bild schwarz werden. Die Hauptursache lag im Mischpult (das Energiesparen des

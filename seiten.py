@@ -400,14 +400,23 @@ def tastenkarte(s, karte, regler, titel="Tastenkarte"):
             g.rrect(s, farbe if max(farbe) else g.LINIE, r, int(7 * S), 2)
             g.text_zeigen(s, taste, int(10 * S), (r.x + 5 * S, r.y + 9 * S), g.TX2, "links", schatten=False)
             if e:
-                t = e[0]
-                gr = int(12 * S)
-                while gr > 8 and g.schrift(gr).size(t)[0] > bw - 8 * S:
-                    gr -= 1
-                g.text_zeigen(s, t, gr, (r.centerx, r.y + bh * 0.66), g.CHAMP, schatten=False)
+                # passt es nicht in eine Zeile, zwei kleine Zeilen (z. B. „MIDI-Weg“ / „· erst Menü schließen“)
+                t, gr = g.passend(e[0], int(12 * S), bw - 8 * S, kleinste=int(9 * S))
+                zeilen = [t]
+                if t.endswith("…"):
+                    zeilen = g.umbrechen(e[0], int(9 * S), bw - 8 * S)[:2]
+                    if len(zeilen) == 2 and g.schrift(int(9 * S)).size(zeilen[1])[0] > bw - 8 * S:
+                        zeilen[1] = g.passend(zeilen[1], int(9 * S), bw - 8 * S, kleinste=int(9 * S))[0]
+                    gr = int(9 * S)
+                if len(zeilen) == 1:
+                    g.text_zeigen(s, zeilen[0], gr, (r.centerx, r.y + bh * 0.66), g.CHAMP, schatten=False)
+                else:
+                    for k, z in enumerate(zeilen):
+                        g.text_zeigen(s, z, gr, (r.centerx, r.y + bh * (0.52 + 0.27 * k)), g.CHAMP, schatten=False)
     x = gesamt.x + 4 * (bw + 6 * S) + 14 * S
     for i, name in enumerate(regler[:4]):
         y = gesamt.y + 44 * S + i * 44 * S
         pygame.draw.circle(s, g.GOLD, (int(x + 12 * S), int(y)), int(11 * S), 2)
         g.text_zeigen(s, f"Regler {i + 1}", int(11 * S), (x + 30 * S, y - 8 * S), g.TX2, "links", schatten=False)
-        g.text_zeigen(s, name or "–", int(13 * S), (x + 30 * S, y + 8 * S), g.CHAMP, "links", schatten=False)
+        g.text_zeigen(s, name or "–", int(13 * S), (x + 30 * S, y + 8 * S), g.CHAMP, "links", schatten=False,
+                      breite=gesamt.right - (x + 30 * S) - 8 * S)
