@@ -4,6 +4,37 @@ Rhythmusspiel für den Zynthian (Raspberry Pi 5): Du spielst die Melodie eines L
 Gitarren-Controller, BeatStep, Zynthian-Tasten, Tastatur oder Gamepad –, die Band spielt den Rest. Greifst du
 daneben, verstummt die Melodie, bis du wieder triffst.
 
+## Neu in Version 1.83: Hotkeys und Regler gelten auch, während ein Menü offen ist
+
+Ist ein Menü offen – das Menü (MENU), das System-Menü (BACK 3 s), WLAN, Passwort, Bluetooth oder die Pause im Spiel –,
+gelten weiter die Tasten der **zuletzt benutzten Seite** (Bard Hero merkt sie sich). Dem Menü gehören nur:
+
+| Gehört dem Menü | |
+|---|---|
+| ▲ ▼ ◀ ▶ · SEL | blättern, ändern, öffnen |
+| BACK | kurz zurück · 3 s System-Menü · 10 s Notausgang (unverändert) |
+| MENU | schließt – zurück auf die letzte Seite (vorher immer zum Titel) |
+| **Regler 2** (der erste Regler, der nicht die Lautstärke ist) | blättern, drücken = öffnen |
+
+**Alles andere wirkt wie auf der letzten Seite:** Regler 1 = Lautstärke, ALT + Regler 1–4 (Gesamt · Musik · Melodie ·
+Mikrofon), STOP (Panik), TEMPO (Tap), REC (5 s halten), PLAY (z. B. Titel → Liedauswahl, Liedauswahl → Lied starten,
+Ergebnis → nochmal), F1/F2 im Bühnen-Check (klingt / nicht).
+
+- Eine Fenster-Taste (ZS3, MIXER, CTRL, PAD) nur antippen wechselt im Menü **nicht** das Fenster; sie leuchtet weiter wie
+  das letzte Fenster, die Tastenkarte sagt „erst Menü schließen“.
+- **Regler 3 und 4** tun im Menü nichts: auf den Seiten blättern sie nur die Seite selbst, die unter dem Menü verdeckt
+  wäre. Die Passwort-Tastatur nutzt zwei Regler (Taste · Reihe).
+- **Im Spiel:** Es gibt kein Menü über dem laufenden Lied. Die Pause (STOP, MENU oder BACK) ist das Menü des Spiels:
+  dort sind F1–F4 und PLAY **nie Saiten**, PLAY = weiterspielen, MENU oder BACK = weiterspielen, eine Fenster-Taste
+  wechselt nichts. Aus dem System-Menü (BACK 3 s im Spiel) führt PLAY zurück ins Spiel und spielt weiter.
+- **Tasten-Echo (neu):** jede Taste zeigt oben kurz, was sie gerade ausgelöst hat – im Menü nur die durchgereichten
+  Tasten, nicht das Blättern, im Spiel nie. Abschaltbar: Menü → Anzeige und Regler → „Tasten-Echo“.
+- Licht und Tastenkarte zeigen genau diese Mischung (eine Quelle: `App.karte()` über
+  `zyngemeinsam.tasten.menue_durchreichen`, sobald die Bibliothek sie hat; bis dahin derselbe Sinn in `licht.py`).
+- Ersatzkopie der gemeinsamen Bibliothek auf ZynSimple 11.00 (Bühnen-Check schaltet im Dauertest den Auftritts-Modus
+  nicht mehr ein).
+- Geprüft bei jedem Hochladen (`tests/spiel_test.py`, Abschnitt „Menü-Hotkeys“).
+
 ## Neu in Version 1.82: gemeinsame Bibliothek – dieselben Tasten, dieselbe Leiste wie in jeder Zynthian-App
 
 Bard Hero nutzt jetzt die gemeinsame Bibliothek aller Zynthian-Apps (`zyngemeinsam`, kommt mit ZynSimple). Bard Hero
@@ -248,7 +279,8 @@ eines Liedes, die Band spielt den Rest. Greifst du daneben, verstummt die Melodi
 
 ## Bedienung
 
-- **Menüs mit der Keytar:** C ▲ · D ▼ · E ◀ · F ▶ · G ✓ · A zurück. Am Zynthian: Pfeile, SEL, BACK.
+- **Menüs mit der Keytar:** C ▲ · D ▼ · E ◀ · F ▶ · G ✓ · A zurück. Am Zynthian: Pfeile, SEL, BACK, Regler 2.
+  Alle anderen Tasten wirken im Menü wie auf der zuletzt benutzten Seite (siehe „Neu in Version 1.83“).
 - **Zynthian-Tasten:** siehe Tabelle in „Neu in Version 1.82“ (PLAY Start · STOP Panik · REC 5 s halten · TEMPO Tap ·
   MENU Menü · ALT Schnellgriffe · ZS3 Spielen · MIXER Ton · CTRL Prüfen · PAD MIDI-Weg/Bühnen-Check).
 - **Drehregler 1** = Lautstärke, überall. **BACK 3 s** = Bard Hero verlassen (zum Mischpult, Aus, Neustart). **BACK 10 s am Stück** = Notausgang direkt ins Mischpult, auch wenn das Spiel hängt.

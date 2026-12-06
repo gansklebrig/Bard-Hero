@@ -95,6 +95,23 @@ def karte_erben(eigene=None, fenster=None, aktiv=None, zustand=None, ausnahmen=N
     return k
 
 
+def menue_durchreichen(karte_letzte_seite, menue_tasten):
+    """Menü offen: die Tasten der zuletzt benutzten Seite gelten weiter, nur die Menü-Tasten liegen darüber.
+    Nimmt zyngemeinsam.tasten.menue_durchreichen, sobald die Bibliothek sie hat; sonst derselbe Sinn hier:
+    Karte der Seite als Grundlage, die Menü-Tasten darüber. Wirft nie."""
+    f = getattr(zg_tasten, "menue_durchreichen", None) if zg_tasten is not None else None
+    if f is not None:
+        try:
+            k = f(karte_letzte_seite, menue_tasten)
+            if isinstance(k, dict):
+                return k
+        except Exception:
+            pass
+    k = dict(karte_letzte_seite or {})
+    k.update(menue_tasten or {})
+    return k
+
+
 def regler_namen(app, belegt=None):
     """Die vier Regler-Beschriftungen: der Lautstärke-Regler bleibt immer Lautstärke."""
     namen = ["", "", "", ""]

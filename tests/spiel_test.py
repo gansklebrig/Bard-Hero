@@ -225,6 +225,166 @@ def zyn(app, name, halten=0.05):
     laufen(app, 0.1)
 
 
+def menue_hotkeys_test(app):
+    """Menü offen: Hotkeys und Regler der zuletzt benutzten Seite gelten weiter (1.83)."""
+    gemeinsam = bh.zg is not None
+    app.wechsel(bh.Titel(app))
+    laufen(app, 0.3)
+    zyn(app, "MENU")
+    if not isinstance(app.szene, bh.Einstellungen) or not app.menue_offen():
+        fehler.append(f"Menü-Hotkeys: MENU öffnet das Menü nicht ({type(app.szene).__name__})")
+        return
+    if not isinstance(app.letzte_seite, bh.Titel):
+        fehler.append(f"Menü-Hotkeys: letzte Seite = {type(app.letzte_seite).__name__} statt Titel")
+    menue = app.szene
+    if app.menue_regler() != [1]:
+        fehler.append(f"Menü-Hotkeys: Menü-Regler = {app.menue_regler()} statt [1] (Regler 2; Regler 1 = Lautstärke)")
+    # Fenster-Taste antippen wechselt nicht
+    for t in ("MIXER", "CTRL", "ZS3") + (("PAD",) if gemeinsam else ()):
+        zyn(app, t)
+        if app.szene is not menue:
+            fehler.append(f"Menü-Hotkeys: {t} antippen wechselt im Menü das Fenster ({type(app.szene).__name__})")
+            app.wechsel(menue, neu=False)
+    # Pfeile und Menü-Regler blättern, Regler 3 tut nichts, ALT + Regler 3 = Melodie-Pegel, Regler 1 = Lautstärke
+    w0 = menue.m.wahl
+    zyn(app, "DOWN")
+    if menue.m.wahl == w0:
+        fehler.append("Menü-Hotkeys: ▼ blättert das Menü nicht")
+    w0 = menue.m.wahl
+    app.eingaben.q.append(("dreh", "zyn", 1, time.monotonic(), 1))
+    laufen(app, 0.1)
+    if menue.m.wahl == w0:
+        fehler.append("Menü-Hotkeys: Regler 2 blättert das Menü nicht")
+    w0 = menue.m.wahl
+    app.eingaben.q.append(("dreh", "zyn", 2, time.monotonic(), 1))
+    laufen(app, 0.1)
+    if menue.m.wahl != w0 or app.szene is not menue:
+        fehler.append("Menü-Hotkeys: Regler 3 blättert im Menü (sollte nichts tun)")
+    vorher = app.e["pegel"]["lead"]
+    app.eingaben.q.append(("taste", "zyn", "ALT", time.monotonic(), 1))
+    laufen(app, 0.1)
+    app.eingaben.q.append(("dreh", "zyn", 2, time.monotonic(), -2))
+    laufen(app, 0.1)
+    app.eingaben.q.append(("taste", "zyn", "ALT", time.monotonic(), 0))
+    laufen(app, 0.1)
+    if abs(app.e["pegel"]["lead"] - (vorher - 0.04)) > 0.001 or menue.m.wahl != w0:
+        fehler.append(f"Menü-Hotkeys: ALT + Regler 3 (Melodie) wirkt im Menü nicht: {vorher} → {app.e['pegel']['lead']}")
+    app.pegel_aendern("lead", vorher - app.e["pegel"]["lead"])
+    vorher = app.e["pegel"]["master"]
+    app.eingaben.q.append(("dreh", "zyn", 0, time.monotonic(), 2))
+    laufen(app, 0.1)
+    if abs(app.e["pegel"]["master"] - min(1.5, vorher + 0.04)) > 0.001:
+        fehler.append(f"Menü-Hotkeys: Regler 1 (Lautstärke) wirkt im Menü nicht: {vorher} → {app.e['pegel']['master']}")
+    # STOP und TEMPO wirken, Tasten-Echo zeigt sie; Blättern zeigt kein Echo
+    app.echo = ("", bh.licht.AUS, 0.0)
+    zyn(app, "STOP")
+    if app.echo[0] != "Panik" or "Panik" not in app.meldung_text[0] or app.szene is not menue:
+        fehler.append(f"Menü-Hotkeys: STOP im Menü ({app.echo[0]!r} · {app.meldung_text[0]!r})")
+    echo = app.echo
+    zyn(app, "UP")
+    if app.echo != echo:
+        fehler.append("Menü-Hotkeys: Blättern zeigt ein Tasten-Echo")
+    # Karte = LEDs + Tastenkarte: Menü-Tasten vom Menü, der Rest von der letzten Seite
+    k, regler = app.karte()
+    if k.get("SEL", ("", (0, 0, 0)))[1] != bh.licht.GRUEN or k.get("MENU", ("",))[0] != "Menü schließen" or k.get("BACK", ("",))[0] != "zurück":
+        fehler.append(f"Menü-Hotkeys: Karte SEL/MENU/BACK = {k.get('SEL')} / {k.get('MENU')} / {k.get('BACK')}")
+    if "erst Menü schließen" not in k.get("ZS3", ("",))[0] or k["ZS3"][1] != bh.licht.GOLD:
+        fehler.append(f"Menü-Hotkeys: ZS3 zeigt nicht das letzte Fenster ({k.get('ZS3')})")
+    if k.get("STOP", ("",))[0] != "Panik" or "PLAY" not in k:
+        fehler.append(f"Menü-Hotkeys: STOP/PLAY fehlen in der Karte ({k.get('STOP')} / {k.get('PLAY')})")
+    if regler[1] != "Auswahl" or regler[2] or regler[3] or regler[0] != "Lautstärke":
+        fehler.append(f"Menü-Hotkeys: Regler-Beschriftung im Menü {regler}")
+    for t, (_, rgb) in k.items():
+        if rgb[2] > max(rgb[0], rgb[1]) and rgb[0] < rgb[2] * 0.5:
+            fehler.append(f"Menü-Hotkeys: {t} leuchtet blau {rgb}")
+    foto(app, "40-menue-hotkeys")
+    # REC 5 s halten gilt auch im Menü (kurz: nichts)
+    umgeschaltet = []
+    app.aufnahme.umschalten = lambda: umgeschaltet.append(1) or "Aufnahme (Test)"
+    zyn(app, "REC")
+    app.eingaben.q.append(("taste", "zyn", "REC", time.monotonic(), 1))
+    laufen(app, 0.2)
+    app.rec.tick(app.rec.seit + 5.0)
+    app.eingaben.q.append(("taste", "zyn", "REC", time.monotonic(), 0))
+    laufen(app, 0.1)
+    if umgeschaltet != [1] or app.szene is not menue:
+        fehler.append(f"Menü-Hotkeys: REC 5 s halten im Menü ({len(umgeschaltet)}× · {type(app.szene).__name__})")
+    # BACK schließt das Menü → zurück auf die letzte Seite
+    zyn(app, "BACK")
+    if not isinstance(app.szene, bh.Titel):
+        fehler.append(f"Menü-Hotkeys: BACK im Menü führt nicht zurück ({type(app.szene).__name__})")
+    # Bühnen-Check als letzte Seite: F2 im Menü antwortet dem Check
+    if gemeinsam:
+        zyn(app, "PAD")
+        zyn(app, "PAD")
+        laufen(app, 0.3)
+        if isinstance(app.szene, bh.seiten.BuehnenCheck) and app.check is not None:
+            antworten = []
+            alt_antwort = app.check.antwort
+            app.check.antwort = lambda klingt: antworten.append(klingt) or True
+            alt_wartet = app.check.wartet_auf_antwort
+            app.check.wartet_auf_antwort = lambda: True
+            zyn(app, "MENU")
+            k, _ = app.karte()
+            zyn(app, "F2")
+            if antworten != [False] or not isinstance(app.szene, bh.Einstellungen) or k.get("F2", ("",))[0] != "nicht":
+                fehler.append(f"Menü-Hotkeys: F2 aus dem Menü an den Bühnen-Check ({antworten} · {k.get('F2')})")
+            app.check.antwort, app.check.wartet_auf_antwort = alt_antwort, alt_wartet
+            zyn(app, "MENU")
+            if not isinstance(app.szene, bh.seiten.BuehnenCheck):
+                fehler.append(f"Menü-Hotkeys: MENU schließt nicht zurück auf den Bühnen-Check ({type(app.szene).__name__})")
+            if os.path.exists(os.environ["ZS_AUFTRITT"]):
+                os.remove(os.environ["ZS_AUFTRITT"])
+        else:
+            fehler.append("Menü-Hotkeys: PAD 2× öffnet den Bühnen-Check nicht")
+    # PLAY im Menü = PLAY der letzten Seite (Titel: Schnellstart → Liedauswahl)
+    app.wechsel(bh.Titel(app))
+    laufen(app, 0.2)
+    zyn(app, "MENU")
+    zyn(app, "PLAY")
+    if not isinstance(app.szene, bh.Liedwahl):
+        fehler.append(f"Menü-Hotkeys: PLAY im Menü wirkt nicht wie auf dem Titel ({type(app.szene).__name__})")
+        return
+    # Im Spiel: Pause ist das Menü – Saiten nie daraus, Fenster-Tasten wechseln nicht, MENU = weiter;
+    # System-Menü (BACK 3 s) aus dem Spiel: PLAY = zurück ins Spiel und weiter
+    while not app.lieder[app.szene.wahl]["bereit"]:
+        taste(app, "down")
+    zyn(app, "PLAY")
+    if not isinstance(app.szene, bh.Spiel):
+        fehler.append("Menü-Hotkeys: Lied startet nicht")
+        return
+    spiel = app.szene
+    ende = time.monotonic() + 20
+    while spiel.zustand != "spielt" and time.monotonic() < ende:
+        laufen(app, 0.2)
+    zyn(app, "MENU")
+    if spiel.pause is None or not app.menue_offen():
+        fehler.append("Menü-Hotkeys: MENU im Spiel öffnet die Pause nicht")
+    k, _ = app.karte()
+    if any(k.get(t) and k[t][0].startswith("Saite") for t in ("F1", "F2", "F3", "F4", "PLAY")):
+        fehler.append("Menü-Hotkeys: in der Pause sind Saiten belegt")
+    zyn(app, "MIXER")
+    if app.szene is not spiel or spiel.pause is None:
+        fehler.append(f"Menü-Hotkeys: MIXER antippen in der Pause wechselt das Fenster ({type(app.szene).__name__})")
+    zyn(app, "MENU")
+    if spiel.pause is not None:
+        fehler.append("Menü-Hotkeys: MENU in der Pause spielt nicht weiter")
+    laufen(app, 0.3)
+    app.eingaben.q.append(("taste", "zyn", "BACK_LANG", time.monotonic(), 1))
+    laufen(app, 0.2)
+    if not isinstance(app.szene, bh.System) or spiel.pause is None:
+        fehler.append(f"Menü-Hotkeys: BACK 3 s im Spiel → System-Menü ({type(app.szene).__name__})")
+    zyn(app, "PLAY")
+    if app.szene is not spiel or spiel.pause is not None:
+        fehler.append(f"Menü-Hotkeys: PLAY im System-Menü führt nicht zurück ins Spiel ({type(app.szene).__name__})")
+    zyn(app, "STOP")
+    if app.szene is spiel and spiel.pause:
+        spiel.pause.waehlen_schluessel("aufgeben")
+        spiel.pause_waehlen()
+    laufen(app, 0.3)
+    print("Menü-Hotkeys: Fenster bleibt, Regler, ALT + Regler, STOP, REC 5 s, Karte, Echo, F2 an den Bühnen-Check, PLAY, Pause – geprüft")
+
+
 def zynthian_tasten_test(app):
     """Grund-Karte, vier Fenster, MIDI-Weg, Bühnen-Check, Leiste, REC 5 s halten, Panik, ALT-Tastenkarte."""
     gemeinsam = bh.zg is not None
@@ -652,6 +812,7 @@ def main():
     taste(app, "escape")
     # Zynthian-Tasten: Grund-Karte, Fenster, MIDI-Weg, Bühnen-Check, Leiste, REC 5 s halten
     zynthian_tasten_test(app)
+    menue_hotkeys_test(app)
     # Updates: abgebrochene Installation erkennen, aufräumen, fortsetzen (ohne Internet)
     update_test(app)
     # alle Themen einmal zeigen

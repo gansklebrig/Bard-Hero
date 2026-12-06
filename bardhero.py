@@ -131,6 +131,7 @@ STANDARD = {
     "update_check": True,                # beim Start und alle 6 Stunden nach Updates suchen
     "update_kanal": "stabil",            # stabil = nur getestete Versionen · test = immer das Neueste
     "laut_regler": 0,                    # Zynthian-Drehregler für die Lautstärke (0–3, -1 = keiner)
+    "tasten_echo": True,                 # kurz oben zeigen, was eine Taste gerade ausgelöst hat
 }
 SICHT = {"langsam": 1.8, "normal": 1.35, "schnell": 1.0}
 MODUS_NAME = {"hero": "Hero · Tasten", "barde": "Barde · echte Töne"}
@@ -1175,7 +1176,7 @@ class Spiel(Szene):
 
     def pause_ereignis(self, nav):
         self.pause.nav(nav)
-        if nav == "zurueck":
+        if nav in ("zurueck", "menue"):                 # BACK oder MENU schließt das Pause-Menü = weiterspielen
             return self.fortsetzen()
         if nav == "ok":
             self.pause_waehlen()
@@ -1613,6 +1614,7 @@ class Einstellungen(Szene):
                                    "beide": "Display + Beamer"}[e["ausgabe"]]),
               ("laut_regler", "Lautstärke-Drehregler", "keiner" if e.get("laut_regler", 0) < 0
                else f"Regler {e.get('laut_regler', 0) + 1}"),
+              ("tasten_echo", "Tasten-Echo", "an" if e.get("tasten_echo", True) else "aus"),
               ("#midi", "MIDI", None)]
         if zg_midiweg is not None:
             z.append(("midi_kanal", "Keytar-Kanal (Eingang)", self.app.keytar_kanal_text()))
@@ -1733,6 +1735,8 @@ class Einstellungen(Szene):
                 self.app.kanal_setzen()
         elif k == "laut_regler":
             e["laut_regler"] = (e.get("laut_regler", 0) + 1 + d) % 5 - 1
+        elif k == "tasten_echo":
+            e["tasten_echo"] = not e.get("tasten_echo", True)
         elif k == "midi_test" and ok:
             return self.app.wechsel(MidiTest(self.app, self))
         elif k == "midiweg_seite" and ok:
@@ -1753,8 +1757,7 @@ class Einstellungen(Szene):
         self.bauen(self.m.wahl)
 
     def fertig(self):
-        self.app.speichern()
-        self.app.wechsel(Titel(self.app))
+        self.app.menue_schliessen()
 
     def update(self, dt):
         neu = netzwahl.nebenbei(self.app, self.netz_merker)
@@ -1785,7 +1788,7 @@ class Einstellungen(Szene):
                           licht.GRUEN)}
         if bt_fehlt or k == "bibliothek":
             tasten["SEL"] = ("–", licht.MATT)
-        return tasten, licht.regler_namen(self.app, {i: "Auswahl" for i in licht.freie_regler(self.app)})
+        return tasten, licht.regler_namen(self.app, {i: "Auswahl" for i in self.app.menue_regler()})
 
     def zeichnen(self, s):
         W, H = s.get_size()
@@ -2183,6 +2186,9 @@ class System(Szene):
 # ---------------------------------------------------------------------------------------------------------
 FENSTER = {"ZS3": "Spielen", "MIXER": "Ton", "CTRL": "Prüfen", "PAD": "MIDI-Weg"}
 SCHNELLGRIFFE = [("master", "Gesamt"), ("musik", "Musik"), ("lead", "Melodie"), ("mic", "Mikrofon")]   # ALT + Regler 1–4
+ECHO_S = 1.2                 # so lange steht das Tasten-Echo oben
+MENUE_TASTEN = ("UP", "DOWN", "LEFT", "RIGHT", "SEL", "BACK", "MENU")   # gehören im Menü dem Menü – alles andere der letzten Seite
+MENUE_SZENEN = (Einstellungen, System, netzwahl.WlanListe, netzwahl.Zeichenwahl, bluetoothwahl.BluetoothListe)
 TON_STILL_S = 15.0           # so lange darf die Ton-Maschine nach dem Start schweigen, bevor „KEIN TON“ rot wird
 
 
@@ -2241,6 +2247,8 @@ class App:
         self.aufnahme = aufnahme.Aufnahme(DATEN, _log)
         self.alt = False
         self.alt_seit = 0.0
+        self.letzte_seite = None                     # die zuletzt benutzte normale Seite: ihre Hotkeys gelten auch im Menü
+        self.echo = ("", licht.AUS, 0.0)            # Tasten-Echo: (Text, Farbe, seit)
         self.taps = []
         self.tap_bpm = 0.0
         self.check = None
@@ -2842,6 +2850,49 @@ class App:
         if taste == "PAD":
             return self.wechsel(seiten.MidiWeg(self, zurueck))
 
+    # ---- Menü offen: die Hotkeys der zuletzt benutzten Seite gelten weiter (ab 1.83) ----
+    def menue_offen(self):
+        """Menü (MENU), System-Menü (BACK 3 s), WLAN, Passwort, Bluetooth – oder das Pause-Menü im Spiel."""
+        sz = self.szene
+        if isinstance(sz, Spiel):
+            return sz.pause is not None
+        return isinstance(sz, MENUE_SZENEN)
+
+    def menue_regler(self):
+        """Nummern (0–3) der Drehregler, die gerade dem Menü gehören: der erste freie Regler (meist Regler 2, weil
+        Regler 1 überall die Lautstärke ist). Ausnahme: die Passwort-Tastatur braucht zwei (Taste · Reihe)."""
+        if not self.menue_offen():
+            return []
+        f = getattr(self.szene, "regler", None)
+        if isinstance(self.szene, netzwahl.Zeichenwahl) and f is not None:
+            try:
+                return [r for r in f() if r is not None and r >= 0]
+            except Exception:
+                pass
+        return licht.freie_regler(self)[:1]
+
+    def menue_schliessen(self):
+        """MENU (oder „Fertig“) im Menü: speichern und zurück auf die zuletzt benutzte Seite."""
+        self.speichern()
+        ziel = self.letzte_seite
+        if ziel is None or isinstance(ziel, (Lade, System)) or isinstance(ziel, MENUE_SZENEN):
+            ziel = Titel(self)
+        self.sfx("menue")
+        self.wechsel(ziel, neu=False)
+
+    def play_letzte_seite(self):
+        """PLAY im Menü = PLAY der zuletzt benutzten Seite. War es das Spiel (System-Menü aus dem Spiel): zurück und
+        weiterspielen – die Saiten gibt es nie aus einem Menü heraus."""
+        z = self.letzte_seite
+        if isinstance(z, Spiel):
+            self.wechsel(z, neu=False)
+            return z.play()
+        f = getattr(z, "play", None)
+        if f is not None:
+            return f()
+        if not isinstance(z, (Lade, System)):
+            self.schnellstart()
+
     def fenster_namen(self):
         f = dict(FENSTER)
         if zg_midiweg is None:
@@ -2857,6 +2908,7 @@ class App:
         """→ ({TASTE: (Beschriftung, Farbe)}, [vier Regler]) – Grund-Karte + was die Szene dazu sagt."""
         sz = self.szene
         fang = self.fang()
+        menue = self.menue_offen()
         f = getattr(sz, "karte", None)
         if f is not None:
             eigene, regler = f()
@@ -2865,9 +2917,29 @@ class App:
                 eigene.setdefault(t, None)           # Taste ohne Funktion in dieser Szene = aus
         else:
             eigene, regler = {}, licht.regler_namen(self, {i: "Auswahl" for i in licht.freie_regler(self)})
+        ausnahmen = {}
+        seite = self.letzte_seite
+        if menue:
+            # Menü offen: die Karte der zuletzt benutzten Seite gilt weiter, darüber nur die Menü-Tasten
+            mr = self.menue_regler()
+            regler = list(regler)
+            for i in licht.freie_regler(self):
+                if i not in mr:
+                    regler[i] = ""                   # Regler 3–4 blättern sonst nur die (verdeckte) Seite: im Menü aus
+            if not isinstance(sz, Spiel):
+                eigene.update(MENU=("Menü schließen", licht.GOLD), BACK=("zurück", licht.KUPFER))
+                ausnahmen.update(MENU="im Menü: schließen", BACK="im Menü: zurück")
+                basis = {}
+                if isinstance(seite, Spiel):         # System-Menü aus dem Spiel: PLAY = zurück und weiter, nie Saiten
+                    basis = {"PLAY": ("zurück ins Spiel · weiter", licht.GRUEN)}
+                elif seite is not None and getattr(seite, "karte", None) is not None:
+                    try:
+                        basis = {t: v for t, v in dict(seite.karte()[0]).items() if t not in MENUE_TASTEN}
+                    except Exception:
+                        basis = {}
+                eigene = licht.menue_durchreichen(basis, {t: v for t, v in eigene.items() if t in MENUE_TASTEN or t not in basis})
         for t in ("F1", "F2", "F3", "F4"):
             eigene.setdefault(t, None)               # Halte-Effekte hat Bard Hero (noch) nicht: aus
-        ausnahmen = {}
         if "PLAY" in eigene:
             ausnahmen["PLAY"] = "im Spiel = Saite" if fang else "hier: " + str((eigene["PLAY"] or ("aus",))[0])
         if fang and not isinstance(sz, Spiel):       # Anlernen / Gerät wählen: jede Taste zählt
@@ -2884,8 +2956,12 @@ class App:
             eigene["ALT"] = ("Schnellgriffe", licht.WARMWEISS)
         zustand = {"spielt": self.ton.spielt(), "aufnahme": self.aufnahme.laeuft, "alt": self.alt, "rec_halte": self.rec}
         fenster = {} if fang else self.fenster_namen()
-        k = licht.karte_erben(eigene, fenster=fenster, aktiv=getattr(sz, "fenster_taste", None), zustand=zustand,
-                              ausnahmen=ausnahmen)
+        aktiv = getattr(seite if menue else sz, "fenster_taste", None)
+        k = licht.karte_erben(eigene, fenster=fenster, aktiv=aktiv, zustand=zustand, ausnahmen=ausnahmen)
+        if menue:
+            for t, name in fenster.items():          # antippen wechselt im Menü kein Fenster – das Licht zeigt das letzte
+                if t in k and k[t] is not None:
+                    k[t] = (f"{name} · erst Menü schließen", k[t][1])
         return k, list(regler)
 
     def wechsel(self, szene, neu=True):
@@ -2894,6 +2970,8 @@ class App:
                                                       bluetoothwahl.BluetoothListe)):
             return
         self.szene = szene
+        if not isinstance(szene, MENUE_SZENEN + (Lade,)):
+            self.letzte_seite = szene                 # Hotkeys dieser Seite gelten auch, solange ein Menü offen ist
         if neu or not getattr(szene, "_betreten", False):
             szene.betreten()
             szene._betreten = True
@@ -2937,6 +3015,18 @@ class App:
             self.alt_seit = time.monotonic()
             return True
         fang = self.fang()
+        menue = self.menue_offen()
+        if name.startswith("DREH") and menue and name[4:].isdigit() and int(name[4:]) - 1 not in self.menue_regler():
+            return True                                 # im Menü drückt nur der Menü-Regler (= auswählen)
+        if name in ("F1", "F2", "F3", "F4") and menue and not isinstance(self.szene, Spiel):
+            z = self.letzte_seite                       # F-Taste im Menü: wirkt wie auf der letzten Seite (z. B. Bühnen-Check)
+            if z is not None and not isinstance(z, (Spiel, Kalibrieren, Anlernen)) and getattr(z, "karte", None) is not None:
+                try:
+                    if dict(z.karte()[0]).get(name) is not None:
+                        z.ereignis(ev, None)
+                except Exception as ex:
+                    _log(f"F-Taste im Menü: {ex!r}")
+            return True
         if name == "STOP":
             if an:
                 self.panik()
@@ -2946,16 +3036,22 @@ class App:
                 self.tap()
             return True
         if name in FENSTER:
-            if an and not fang:
+            if an and not fang and not menue:           # im Menü wechselt Antippen kein Fenster
                 self.fenster(name)
             return True
         if name == "PLAY" and not fang:
-            if an:
+            if an and menue and not isinstance(self.szene, Spiel):
+                self.play_letzte_seite()                # PLAY wie auf der zuletzt benutzten Seite
+            elif an:
                 f = getattr(self.szene, "play", None)
                 if f is not None:
                     f()
                 elif not isinstance(self.szene, (Lade, System)):
                     self.schnellstart()
+            return True
+        if name == "MENU" and menue and not isinstance(self.szene, (Spiel, Einstellungen)):
+            if an:
+                self.menue_schliessen()                 # MENU im System-Menü, WLAN, Bluetooth, Passwort = schließen
             return True
         if name == "MENU" and not fang and not isinstance(self.szene, (Spiel, Einstellungen)):
             if an and not isinstance(self.szene, Lade):
@@ -3029,6 +3125,8 @@ class App:
                         self.szene.pausieren()
                     self.wechsel(System(self, self.szene))
                 continue
+            if ev[0] == "taste" and ev[1] == "zyn" and ev[4]:
+                self.echo_merken(ev[2])
             if ev[0] == "taste" and ev[1] == "zyn" and self._zyn_taste(ev):
                 continue
             if ev[0] == "dreh":
@@ -3040,6 +3138,8 @@ class App:
             if ev[0] == "dreh" and ev[2] == self.e.get("laut_regler", 0):
                 self.lautstaerke(ev[4] * 0.02)
                 continue
+            if ev[0] == "dreh" and self.menue_offen() and ev[2] not in self.menue_regler():
+                continue                                # Regler 3–4 im Menü: nichts (sie blättern sonst nur die Seite)
             if ev[0] == "taste" and ev[1] == "tast" and ev[4] and ev[2] in ("+", "=", "-", "[+]", "[-]"):
                 self.lautstaerke(0.05 if ev[2] in ("+", "=", "[+]") else -0.05)
                 continue
@@ -3063,6 +3163,7 @@ class App:
         self.szene.zeichnen(flaeche)
         self.leiste.zeichnen(s)
         self.laut_zeigen(s)
+        self.echo_zeigen(s)
         self.rec_zeigen(s)
         self.update_zeigen(s)
         if self.alt and time.monotonic() - self.alt_seit > 0.22:
@@ -3077,6 +3178,39 @@ class App:
             g.rrect(s, (40, 26, 12), r.inflate(H * 0.06, H * 0.03), 12)
             g.text_zeigen(s, text, int(H * 0.035), r.center, g.GOLD2)
         pygame.display.flip()
+
+    def echo_merken(self, name):
+        """Tasten-Echo: was diese Taste hier gerade auslöst (aus derselben Karte wie das Licht). Im Menü nur für die
+        Tasten, die wie auf der letzten Seite wirken – Blättern zeigt nichts. Im Spiel (Saiten) nie."""
+        if not self.e.get("tasten_echo", True) or self.fang() or name.startswith("DREH") or name in ("ALT", "REC"):
+            return
+        if self.menue_offen() and name in MENUE_TASTEN:
+            return
+        try:
+            text, farbe = self.karte()[0].get(name) or ("", licht.AUS)
+        except Exception:
+            return
+        if text and tuple(farbe) != licht.AUS:
+            self.echo = (text, tuple(farbe), time.monotonic())
+
+    def echo_zeigen(self, s):
+        text, farbe, seit = self.echo
+        alt = time.monotonic() - seit
+        if not text or alt > ECHO_S or (self.alt and time.monotonic() - self.alt_seit > 0.22):
+            return
+        W, H = self.groesse
+        k = min(1.0, (ECHO_S - alt) / 0.35)
+        spitze = max(farbe) or 1
+        hell = tuple(int(c * 255 / spitze) for c in farbe)
+        rand = g.misch(g.BG, hell, k)
+        groesse = int(H * 0.028)
+        breite = min(W * 0.5, g.text(text, groesse).get_width() + H * 0.09)
+        r = pygame.Rect(0, 0, breite, H * 0.055)
+        r.midtop = (W / 2, self.leiste_hoehe() + H * 0.015)
+        g.rrect(s, g.misch(g.BG, (30, 24, 18), k), r, 11)
+        g.rrect(s, rand, r, 11, 1)
+        pygame.draw.circle(s, rand, (int(r.x + H * 0.025), r.centery), max(2, int(H * 0.009)))
+        g.text_zeigen(s, text, groesse, (r.centerx + H * 0.015, r.centery), g.misch(g.BG, g.CHAMP, k))
 
     def rec_zeigen(self, s):
         """REC gehalten: „weiter halten → Aufnahme starten/stoppen (n s)“ mit Balken."""

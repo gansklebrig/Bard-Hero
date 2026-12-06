@@ -220,8 +220,8 @@ pruef("wlan" in schl and es.m.e[schl.index("wlan")][1] == "📶 WLAN", "Einstell
 pruef(warten(lambda: "Heimnetz" in dict((k, w) for k, _, w in app.szene.m.e)["wlan"]),
       "Wert der Zeile: Netz + IP (" + str(dict((k, w) for k, _, w in app.szene.m.e)["wlan"]) + ")")
 pruef("192.168.178.42" in dict((k, w) for k, _, w in app.szene.m.e)["wlan"], "IP steht in der Zeile")
-pruef(licht_von("SEL")[1] == licht.GRUEN and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0] == "Ton",
-      "Licht des Menüs aus karte(): SEL grün, BACK kupfer (Grund-Karte), MIXER = Fenster „Ton“")
+pruef(licht_von("SEL")[1] == licht.GRUEN and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0].startswith("Ton"),
+      "Licht des Menüs aus karte(): SEL grün, BACK kupfer (Grund-Karte), MIXER = Fenster „Ton“ (im Menü: erst schließen)")
 pruef(("SEL", licht.GRUEN) in gesendet and ("MIXER", licht.matt(licht.GOLD)) in gesendet, "die LEDs wurden aus der Karte gesetzt")
 foto("wlan-einstellungen")
 es.m.wahl = schl.index("wlan")

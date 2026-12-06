@@ -181,7 +181,7 @@ pruef(kenn()[:2] == ["suchen", "einrichten"] and "geraet:" + KOPF in kenn() and 
 runde()
 pruef(getattr(app.szene, "hinweis_text", "") == bw.HINWEIS == "Zum Spielen Kabelausgang – Bluetooth verschiebt den Takt",
       "Hinweis zum Takt steht deutlich oben")
-pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0] == "Ton",
+pruef(licht_von("UP")[1] == licht.GOLD and licht_von("BACK")[1] == licht.KUPFER and licht_von("MIXER")[0].startswith("Ton"),
       "Licht der Liste: ▲▼ gold, BACK rot, Rest aus")
 foto("bluetooth-liste")
 
